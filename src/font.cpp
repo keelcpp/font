@@ -428,23 +428,44 @@ void apply_iup_axis(
 // RasterScratch
 // ==============================================================================
 
+RasterScratch::RasterScratch(Allocator* alloc) noexcept
+    : allocator(alloc),
+      segments(alloc),
+      delta_buf(alloc),
+      coverage_buf(alloc),
+      bold_row_scratch(alloc),
+      end_pts(alloc),
+      flags(alloc),
+      raw_x(alloc),
+      raw_y(alloc),
+      pts_x(alloc),
+      pts_y(alloc),
+      var_delta_x(alloc),
+      var_delta_y(alloc),
+      tuple_delta_x(alloc),
+      tuple_delta_y(alloc),
+      var_touched(alloc),
+      var_point_indices(alloc),
+      shared_point_indices(alloc) {}
+
 void RasterScratch::release() noexcept {
-    segments = {};
-    deltaBuf = {};
-    coverageBuf = {};
-    boldRowScratch = {};
-    endPts = {};
-    flags = {};
-    rawX = {};
-    rawY = {};
-    ptsX = {};
-    ptsY = {};
-    varDeltaX = {};
-    varDeltaY = {};
-    tupleDeltaX = {};
-    tupleDeltaY = {};
-    varTouched = {};
-    varPointIndices = {};
+    segments = Array<Segment>(allocator);
+    delta_buf = Array<f32>(allocator);
+    coverage_buf = Array<f32>(allocator);
+    bold_row_scratch = Array<f32>(allocator);
+    end_pts = Array<u16>(allocator);
+    flags = Array<u8>(allocator);
+    raw_x = Array<i32>(allocator);
+    raw_y = Array<i32>(allocator);
+    pts_x = Array<f32>(allocator);
+    pts_y = Array<f32>(allocator);
+    var_delta_x = Array<f32>(allocator);
+    var_delta_y = Array<f32>(allocator);
+    tuple_delta_x = Array<f32>(allocator);
+    tuple_delta_y = Array<f32>(allocator);
+    var_touched = Array<u8>(allocator);
+    var_point_indices = Array<u32>(allocator);
+    shared_point_indices = Array<u32>(allocator);
 }
 
 // ==============================================================================
@@ -453,30 +474,30 @@ void RasterScratch::release() noexcept {
 
 void FontFace::OutlineBuilder::move_to(keel::f32 x, keel::f32 y) {
     close_contour();
-    curX = x;
-    curY = y;
-    startX = x;
-    startY = y;
-    hasContour = true;
+    cur_x = x;
+    cur_y = y;
+    start_x = x;
+    start_y = y;
+    has_contour = true;
     if (sink && sink->move_to) {
         sink->move_to(sink->user, x, y);
     }
 }
 
 void FontFace::OutlineBuilder::line_to(keel::f32 x, keel::f32 y) {
-    if (!hasContour) {
+    if (!has_contour) {
         move_to(x, y);
         return;
     }
-    if (x != curX || y != curY) {
+    if (x != cur_x || y != cur_y) {
         if (sink && sink->line_to) {
             sink->line_to(sink->user, x, y);
         }
         if (segments) {
-            segments->push_back(RasterScratch::Segment{curX, curY, x, y});
+            segments->push_back(RasterScratch::Segment{cur_x, cur_y, x, y});
         }
-        curX = x;
-        curY = y;
+        cur_x = x;
+        cur_y = y;
     }
 }
 
@@ -487,20 +508,20 @@ void FontFace::OutlineBuilder::quad_to(
     keel::f32 y,
     keel::f32 flatness
 ) {
-    if (!hasContour) {
+    if (!has_contour) {
         move_to(x, y);
         return;
     }
     if (sink) {
         if (sink->quad_to) {
             sink->quad_to(sink->user, cx, cy, x, y);
-            curX = x;
-            curY = y;
+            cur_x = x;
+            cur_y = y;
             return;
         }
     }
-    const keel::f32 x0 = curX;
-    const keel::f32 y0 = curY;
+    const keel::f32 x0 = cur_x;
+    const keel::f32 y0 = cur_y;
     const keel::f32 ddx = 0.25f * (x0 - 2.0f * cx + x);
     const keel::f32 ddy = 0.25f * (y0 - 2.0f * cy + y);
     const keel::f32 err = keel::sqrt(ddx * ddx + ddy * ddy);
@@ -533,20 +554,20 @@ void FontFace::OutlineBuilder::cubic_to(
     keel::f32 y,
     keel::f32 flatness
 ) {
-    if (!hasContour) {
+    if (!has_contour) {
         move_to(x, y);
         return;
     }
     if (sink) {
         if (sink->cubic_to) {
             sink->cubic_to(sink->user, c1x, c1y, c2x, c2y, x, y);
-            curX = x;
-            curY = y;
+            cur_x = x;
+            cur_y = y;
             return;
         }
     }
-    const keel::f32 x0 = curX;
-    const keel::f32 y0 = curY;
+    const keel::f32 x0 = cur_x;
+    const keel::f32 y0 = cur_y;
     const keel::f32 ax = x0 - 2.0f * c1x + c2x;
     const keel::f32 ay = y0 - 2.0f * c1y + c2y;
     const keel::f32 bx = c1x - 2.0f * c2x + x;
@@ -575,16 +596,16 @@ void FontFace::OutlineBuilder::cubic_to(
 }
 
 void FontFace::OutlineBuilder::close_contour() {
-    if (hasContour) {
-        if (segments && (curX != startX || curY != startY)) {
-            segments->push_back(RasterScratch::Segment{curX, curY, startX, startY});
-            curX = startX;
-            curY = startY;
+    if (has_contour) {
+        if (segments && (cur_x != start_x || cur_y != start_y)) {
+            segments->push_back(RasterScratch::Segment{cur_x, cur_y, start_x, start_y});
+            cur_x = start_x;
+            cur_y = start_y;
         }
         if (sink && sink->close) {
             sink->close(sink->user);
         }
-        hasContour = false;
+        has_contour = false;
     }
 }
 
@@ -593,41 +614,41 @@ void FontFace::OutlineBuilder::close_contour() {
 // ==============================================================================
 
 keel::f32 FontFace::HintParams::map_y(keel::f32 fy) const noexcept {
-    if (!enabled || xHeightUnits <= 0.0f || capHeightUnits <= xHeightUnits) {
+    if (!enabled || x_height_units <= 0.0f || cap_height_units <= x_height_units) {
         return fy * scale;
     }
 
-    if (overshootClampUnits > 0.0f) {
-        if (fy < 0.0f && fy >= -overshootClampUnits) {
+    if (overshoot_clamp_units > 0.0f) {
+        if (fy < 0.0f && fy >= -overshoot_clamp_units) {
             return 0.0f;
         }
-        if (fy > xHeightUnits && fy <= xHeightUnits + overshootClampUnits) {
-            return xHeightPx;
+        if (fy > x_height_units && fy <= x_height_units + overshoot_clamp_units) {
+            return x_height_px;
         }
-        if (fy > capHeightUnits && fy <= capHeightUnits + overshootClampUnits) {
-            return capHeightPx;
+        if (fy > cap_height_units && fy <= cap_height_units + overshoot_clamp_units) {
+            return cap_height_px;
         }
-        if (descenderUnits < 0.0f && fy < descenderUnits && fy >= descenderUnits - overshootClampUnits) {
-            return descenderPx;
+        if (descender_units < 0.0f && fy < descender_units && fy >= descender_units - overshoot_clamp_units) {
+            return descender_px;
         }
     }
 
     if (fy < 0.0f) {
-        if (descenderUnits < 0.0f && fy >= descenderUnits) {
-            return fy * (descenderPx / descenderUnits);
+        if (descender_units < 0.0f && fy >= descender_units) {
+            return fy * (descender_px / descender_units);
         }
-        if (descenderUnits < 0.0f) {
-            return descenderPx + (fy - descenderUnits) * scale;
+        if (descender_units < 0.0f) {
+            return descender_px + (fy - descender_units) * scale;
         }
         return fy * scale;
     }
-    if (fy <= xHeightUnits) {
-        return fy * (xHeightPx / xHeightUnits);
+    if (fy <= x_height_units) {
+        return fy * (x_height_px / x_height_units);
     }
-    if (fy <= capHeightUnits) {
-        return xHeightPx + (fy - xHeightUnits) * ((capHeightPx - xHeightPx) / (capHeightUnits - xHeightUnits));
+    if (fy <= cap_height_units) {
+        return x_height_px + (fy - x_height_units) * ((cap_height_px - x_height_px) / (cap_height_units - x_height_units));
     }
-    return capHeightPx + (fy - capHeightUnits) * scale;
+    return cap_height_px + (fy - cap_height_units) * scale;
 }
 
 namespace {
@@ -711,11 +732,11 @@ void FontFace::apply_horizontal_stem_snapping(
     const keel::Array<keel::u16>& endPts,
     const HintParams& hint
 ) const noexcept {
-    if (!hint.enabled || !hint.snapStems || ptsY.empty()) {
+    if (!hint.enabled || !hint.snap_stems || ptsY.empty()) {
         return;
     }
 
-    const keel::f32 xMul = keel::max(hint.xMul, 1.0f);
+    const keel::f32 xMul = keel::max(hint.x_mul, 1.0f);
     const keel::f32 minHorizLen = 1.05f * xMul;
     const keel::f32 minOverlap = 0.70f * xMul;
 
@@ -832,10 +853,10 @@ void FontFace::apply_horizontal_stem_snapping(
 
     // Pin active blue zones inside glyph bounds so monotonic warp preserves baseline/x-height/cap-height
     const keel::StaticArray<keel::f32, 4> blueZones = {{
-        -hint.capHeightPx,
-        -hint.xHeightPx,
+        -hint.cap_height_px,
+        -hint.x_height_px,
         0.0f,
-        -hint.descenderPx
+        -hint.descender_px
     }};
     for (keel::usize b = 0u; b < blueZones.size(); ++b) {
         const keel::f32 bz = blueZones[b];
@@ -854,11 +875,11 @@ void FontFace::apply_vertical_stem_snapping(
     const keel::Array<keel::u16>& endPts,
     const HintParams& hint
 ) const noexcept {
-    if (!hint.enabled || !hint.snapVerticalStems || ptsX.empty()) {
+    if (!hint.enabled || !hint.snap_vertical_stems || ptsX.empty()) {
         return;
     }
 
-    const keel::f32 xMul = keel::max(hint.xMul, 1.0f);
+    const keel::f32 xMul = keel::max(hint.x_mul, 1.0f);
     const keel::f32 maxDx = 0.08f * xMul;
     const keel::f32 minVertLen = 1.25f;
     const keel::f32 minOverlap = 0.85f;
@@ -1005,38 +1026,38 @@ void FontFace::apply_vertical_stem_snapping(
 // Bounds-Checked Big-Endian Readers
 // ==============================================================================
 
-bool FontFace::read_u8(keel::usize off, keel::u8& out) const noexcept {
-    if (off >= m_size) return false;
+bool FontFace::read_u8(usize off, u8& out) const noexcept {
+    if (off >= m_data.size()) return false;
     out = m_data[off];
     return true;
 }
 
-bool FontFace::read_u16(keel::usize off, keel::u16& out) const noexcept {
-    if (off + 2u > m_size) return false;
-    out = keel::as<keel::u16>((keel::as<keel::u32>(m_data[off]) << 8u) | keel::as<keel::u32>(m_data[off + 1u]));
+bool FontFace::read_u16(usize off, u16& out) const noexcept {
+    if (off + 2u > m_data.size()) return false;
+    out = as<u16>((as<u32>(m_data[off]) << 8u) | as<u32>(m_data[off + 1u]));
     return true;
 }
 
-bool FontFace::read_i16(keel::usize off, keel::i16& out) const noexcept {
-    keel::u16 u = 0u;
+bool FontFace::read_i16(usize off, i16& out) const noexcept {
+    u16 u = 0u;
     if (!read_u16(off, u)) return false;
-    out = keel::as<keel::i16>(u);
+    out = as<i16>(u);
     return true;
 }
 
-bool FontFace::read_u32(keel::usize off, keel::u32& out) const noexcept {
-    if (off + 4u > m_size) return false;
-    out = (keel::as<keel::u32>(m_data[off]) << 24u) |
-          (keel::as<keel::u32>(m_data[off + 1u]) << 16u) |
-          (keel::as<keel::u32>(m_data[off + 2u]) << 8u) |
-          keel::as<keel::u32>(m_data[off + 3u]);
+bool FontFace::read_u32(usize off, u32& out) const noexcept {
+    if (off + 4u > m_data.size()) return false;
+    out = (as<u32>(m_data[off]) << 24u) |
+          (as<u32>(m_data[off + 1u]) << 16u) |
+          (as<u32>(m_data[off + 2u]) << 8u) |
+          as<u32>(m_data[off + 3u]);
     return true;
 }
 
-bool FontFace::read_i32(keel::usize off, keel::i32& out) const noexcept {
-    keel::u32 u = 0u;
+bool FontFace::read_i32(usize off, i32& out) const noexcept {
+    u32 u = 0u;
     if (!read_u32(off, u)) return false;
-    out = keel::as<keel::i32>(u);
+    out = as<i32>(u);
     return true;
 }
 
@@ -1044,23 +1065,26 @@ bool FontFace::read_i32(keel::usize off, keel::i32& out) const noexcept {
 // SFNT Loading (TTF / TTC Multi-Face / OTF) & Metadata (`name`, `OS/2`, `post`)
 // ==============================================================================
 
-keel::u32 FontFace::face_count(keel::ArrayRef<keel::u8> data) noexcept {
-    return face_count(data.data(), data.size());
-}
+FontFace::FontFace(Allocator* alloc) noexcept
+    : m_alloc(alloc),
+      m_gpos_kern_lookups(alloc),
+      m_named_instances(alloc),
+      m_avar_maps(alloc),
+      m_cff_fd_array(alloc) {}
 
-keel::u32 FontFace::face_count(const keel::u8* data, keel::usize size) noexcept {
-    if (!data || size < 12u) return 0u;
-    const keel::u32 magic =
-        (keel::as<keel::u32>(data[0]) << 24u) |
-        (keel::as<keel::u32>(data[1]) << 16u) |
-        (keel::as<keel::u32>(data[2]) << 8u) |
-        keel::as<keel::u32>(data[3]);
+u32 FontFace::face_count(ByteRef data) noexcept {
+    if (data.size() < 12u) return 0u;
+    const u32 magic =
+        (as<u32>(data[0]) << 24u) |
+        (as<u32>(data[1]) << 16u) |
+        (as<u32>(data[2]) << 8u) |
+        as<u32>(data[3]);
     if (magic == make_tag('t', 't', 'c', 'f')) {
-        const keel::u32 numFonts =
-            (keel::as<keel::u32>(data[8]) << 24u) |
-            (keel::as<keel::u32>(data[9]) << 16u) |
-            (keel::as<keel::u32>(data[10]) << 8u) |
-            keel::as<keel::u32>(data[11]);
+        const u32 numFonts =
+            (as<u32>(data[8]) << 24u) |
+            (as<u32>(data[9]) << 16u) |
+            (as<u32>(data[10]) << 8u) |
+            as<u32>(data[11]);
         return numFonts;
     }
     if (magic == 0x00010000u || magic == make_tag('t', 'r', 'u', 'e') || magic == make_tag('O', 'T', 'T', 'O')) {
@@ -1069,62 +1093,61 @@ keel::u32 FontFace::face_count(const keel::u8* data, keel::usize size) noexcept 
     return 0u;
 }
 
-bool FontFace::load(keel::ArrayRef<keel::u8> data, keel::u32 faceIndex) noexcept {
-    return load(data.data(), data.size(), faceIndex);
-}
-
-bool FontFace::load(const keel::u8* data, keel::usize size, keel::u32 faceIndex) noexcept {
-    *this = FontFace{};
-    if (!data || size < 12u) {
-        return false;
+Error FontFace::load(ByteRef data, u32 face_index, Allocator* alloc) {
+    Allocator* use_alloc = alloc ? alloc : m_alloc;
+    *this = FontFace(use_alloc);
+    if (data.size() < 12u) {
+        return Error{ErrorCode::InvalidArgument, 0};
     }
     m_data = data;
-    m_size = size;
 
-    keel::u32 sfntOffset = 0u;
-    keel::u32 magic = 0u;
+    u32 sfntOffset = 0u;
+    u32 magic = 0u;
     if (!read_u32(0u, magic)) {
-        return false;
+        return Error{ErrorCode::InvalidData};
     }
 
     if (magic == make_tag('t', 't', 'c', 'f')) {
-        keel::u32 numFonts = 0u;
-        if (!read_u32(8u, numFonts) || faceIndex >= numFonts) {
-            return false;
+        u32 numFonts = 0u;
+        if (!read_u32(8u, numFonts)) {
+            return Error{ErrorCode::InvalidData};
         }
-        if (!read_u32(12u + keel::as<keel::usize>(faceIndex) * 4u, sfntOffset)) {
-            return false;
+        if (face_index >= numFonts) {
+            return Error{ErrorCode::OutOfRange, 0};
+        }
+        if (!read_u32(12u + as<usize>(face_index) * 4u, sfntOffset)) {
+            return Error{ErrorCode::InvalidData};
         }
         if (!read_u32(sfntOffset, magic)) {
-            return false;
+            return Error{ErrorCode::InvalidData};
         }
-    } else if (faceIndex != 0u) {
-        return false;
+    } else if (face_index != 0u) {
+        return Error{ErrorCode::OutOfRange, 0};
     }
 
     const bool isTtf = (magic == 0x00010000u || magic == make_tag('t', 'r', 'u', 'e'));
     const bool isOtf = (magic == make_tag('O', 'T', 'T', 'O'));
     if (!isTtf && !isOtf) {
-        return false;
+        return Error{ErrorCode::InvalidData};
     }
 
-    keel::u16 numTables = 0u;
-    if (!read_u16(keel::as<keel::usize>(sfntOffset) + 4u, numTables) || numTables == 0u) {
-        return false;
+    u16 numTables = 0u;
+    if (!read_u16(as<usize>(sfntOffset) + 4u, numTables) || numTables == 0u) {
+        return Error{ErrorCode::InvalidData};
     }
 
     TableRecord headTbl{}, maxpTbl{}, hheaTbl{}, hmtxTbl{}, cmapTbl{};
     TableRecord locaTbl{}, glyfTbl{}, cffTbl{}, os2Tbl{}, postTbl{}, nameTbl{};
     TableRecord kernTbl{}, gposTbl{}, fvarTbl{}, avarTbl{}, gvarTbl{}, hvarTbl{};
 
-    const keel::usize dirStart = keel::as<keel::usize>(sfntOffset) + 12u;
-    for (keel::u16 i = 0u; i < numTables; ++i) {
-        const keel::usize recOff = dirStart + keel::as<keel::usize>(i) * 16u;
-        keel::u32 tag = 0u, off = 0u, len = 0u;
+    const usize dirStart = as<usize>(sfntOffset) + 12u;
+    for (u16 i = 0u; i < numTables; ++i) {
+        const usize recOff = dirStart + as<usize>(i) * 16u;
+        u32 tag = 0u, off = 0u, len = 0u;
         if (!read_u32(recOff, tag) || !read_u32(recOff + 8u, off) || !read_u32(recOff + 12u, len)) {
-            return false;
+            return Error{ErrorCode::InvalidData};
         }
-        if (keel::as<keel::usize>(off) + keel::as<keel::usize>(len) > m_size) {
+        if (as<usize>(off) + as<usize>(len) > m_data.size()) {
             continue;
         }
         const TableRecord rec{off, len};
@@ -1148,57 +1171,57 @@ bool FontFace::load(const keel::u8* data, keel::usize size, keel::u32 faceIndex)
     }
 
     if (headTbl.length < 54u || maxpTbl.length < 6u || hheaTbl.length < 36u || hmtxTbl.length < 4u || cmapTbl.length < 4u) {
-        return false;
+        return Error{ErrorCode::InvalidData};
     }
 
-    if (!read_u16(keel::as<keel::usize>(headTbl.offset) + 18u, m_unitsPerEm) || m_unitsPerEm == 0u) {
-        return false;
+    if (!read_u16(as<usize>(headTbl.offset) + 18u, m_units_per_em) || m_units_per_em == 0u) {
+        return Error{ErrorCode::InvalidData};
     }
-    keel::u16 macStyle = 0u;
-    (void)read_u16(keel::as<keel::usize>(headTbl.offset) + 44u, macStyle);
-    m_isItalic = (macStyle & 0x0002u) != 0u;
-    if (!read_i16(keel::as<keel::usize>(headTbl.offset) + 50u, m_indexToLocFormat)) {
-        return false;
+    u16 macStyle = 0u;
+    (void)read_u16(as<usize>(headTbl.offset) + 44u, macStyle);
+    m_is_italic = (macStyle & 0x0002u) != 0u;
+    if (!read_i16(as<usize>(headTbl.offset) + 50u, m_index_to_loc_format)) {
+        return Error{ErrorCode::InvalidData};
     }
-    if (!read_u16(keel::as<keel::usize>(maxpTbl.offset) + 4u, m_numGlyphs) || m_numGlyphs == 0u) {
-        return false;
+    if (!read_u16(as<usize>(maxpTbl.offset) + 4u, m_num_glyphs) || m_num_glyphs == 0u) {
+        return Error{ErrorCode::InvalidData};
     }
-    if (!read_i16(keel::as<keel::usize>(hheaTbl.offset) + 4u, m_ascender) ||
-        !read_i16(keel::as<keel::usize>(hheaTbl.offset) + 6u, m_descender) ||
-        !read_i16(keel::as<keel::usize>(hheaTbl.offset) + 8u, m_lineGap) ||
-        !read_u16(keel::as<keel::usize>(hheaTbl.offset) + 34u, m_numHMetrics) ||
-        m_numHMetrics == 0u) {
-        return false;
+    if (!read_i16(as<usize>(hheaTbl.offset) + 4u, m_ascender) ||
+        !read_i16(as<usize>(hheaTbl.offset) + 6u, m_descender) ||
+        !read_i16(as<usize>(hheaTbl.offset) + 8u, m_line_gap) ||
+        !read_u16(as<usize>(hheaTbl.offset) + 34u, m_num_h_metrics) ||
+        m_num_h_metrics == 0u) {
+        return Error{ErrorCode::InvalidData};
     }
 
-    m_hmtxOffset = hmtxTbl.offset;
+    m_hmtx_offset = hmtxTbl.offset;
 
     // Optional `OS/2` metadata
-    m_xHeight = 0;
-    m_capHeight = 0;
+    m_x_height = 0;
+    m_cap_height = 0;
     if (os2Tbl.length >= 64u) {
-        keel::u16 os2Version = 0u;
+        u16 os2Version = 0u;
         (void)read_u16(os2Tbl.offset, os2Version);
-        (void)read_u16(keel::as<keel::usize>(os2Tbl.offset) + 4u, m_weightClass);
-        (void)read_i16(keel::as<keel::usize>(os2Tbl.offset) + 26u, m_strikeoutSize);
-        (void)read_i16(keel::as<keel::usize>(os2Tbl.offset) + 28u, m_strikeoutPos);
-        keel::u16 fsSel = 0u;
-        if (read_u16(keel::as<keel::usize>(os2Tbl.offset) + 62u, fsSel)) {
-            if ((fsSel & 0x0001u) != 0u) m_isItalic = true;
+        (void)read_u16(as<usize>(os2Tbl.offset) + 4u, m_weight_class);
+        (void)read_i16(as<usize>(os2Tbl.offset) + 26u, m_strikeout_size);
+        (void)read_i16(as<usize>(os2Tbl.offset) + 28u, m_strikeout_pos);
+        u16 fsSel = 0u;
+        if (read_u16(as<usize>(os2Tbl.offset) + 62u, fsSel)) {
+            if ((fsSel & 0x0001u) != 0u) m_is_italic = true;
         }
         if (os2Version >= 2u && os2Tbl.length >= 90u) {
-            (void)read_i16(keel::as<keel::usize>(os2Tbl.offset) + 86u, m_xHeight);
-            (void)read_i16(keel::as<keel::usize>(os2Tbl.offset) + 88u, m_capHeight);
+            (void)read_i16(as<usize>(os2Tbl.offset) + 86u, m_x_height);
+            (void)read_i16(as<usize>(os2Tbl.offset) + 88u, m_cap_height);
         }
     }
 
     // Optional `post` metadata (underline metrics & monospace flag)
     if (postTbl.length >= 16u) {
-        (void)read_i16(keel::as<keel::usize>(postTbl.offset) + 8u, m_underlinePos);
-        (void)read_i16(keel::as<keel::usize>(postTbl.offset) + 10u, m_underlineThickness);
-        keel::u32 fixedPitch = 0u;
-        if (read_u32(keel::as<keel::usize>(postTbl.offset) + 12u, fixedPitch)) {
-            m_isMonospace = (fixedPitch != 0u);
+        (void)read_i16(as<usize>(postTbl.offset) + 8u, m_underline_pos);
+        (void)read_i16(as<usize>(postTbl.offset) + 10u, m_underline_thickness);
+        u32 fixedPitch = 0u;
+        if (read_u32(as<usize>(postTbl.offset) + 12u, fixedPitch)) {
+            m_is_monospace = (fixedPitch != 0u);
         }
     }
 
@@ -1207,27 +1230,27 @@ bool FontFace::load(const keel::u8* data, keel::usize size, keel::u32 faceIndex)
     }
 
     if (!parse_cmap(cmapTbl.offset, cmapTbl.length)) {
-        return false;
+        return Error{ErrorCode::InvalidData};
     }
 
     if (cffTbl.length > 0u && (isOtf || glyfTbl.length == 0u)) {
         if (!parse_cff(cffTbl.offset, cffTbl.length)) {
-            return false;
+            return Error{ErrorCode::InvalidData};
         }
-        m_isCff = true;
+        m_is_cff = true;
     } else if (locaTbl.length > 0u && glyfTbl.length > 0u) {
-        m_locaOffset = locaTbl.offset;
-        m_locaLength = locaTbl.length;
-        m_glyfOffset = glyfTbl.offset;
-        m_glyfLength = glyfTbl.length;
-        m_isCff = false;
+        m_loca_offset = locaTbl.offset;
+        m_loca_length = locaTbl.length;
+        m_glyf_offset = glyfTbl.offset;
+        m_glyf_length = glyfTbl.length;
+        m_is_cff = false;
     } else {
-        return false;
+        return Error{ErrorCode::InvalidData};
     }
 
     if (kernTbl.length >= 4u) {
-        m_kernOffset = kernTbl.offset;
-        m_kernLength = kernTbl.length;
+        m_kern_offset = kernTbl.offset;
+        m_kern_length = kernTbl.length;
     }
     if (gposTbl.length >= 10u) {
         (void)parse_gpos(gposTbl.offset, gposTbl.length);
@@ -1249,72 +1272,72 @@ bool FontFace::load(const keel::u8* data, keel::usize size, keel::u32 faceIndex)
     m_valid = true;
 
     // Populate O(1) ASCII glyph lookup cache
-    for (keel::u32 cp = 0u; cp < 128u; ++cp) {
-        m_asciiGlyphs[cp] = lookup_cmap_uncached(cp);
+    for (u32 cp = 0u; cp < 128u; ++cp) {
+        m_ascii_glyphs[cp] = lookup_cmap_uncached(cp);
     }
 
     // Resolve blue-zone reference heights ('x', 'H', 'p')
-    if (m_xHeight <= 0) {
-        keel::i16 yMin = 0, yMax = 0;
-        const keel::u32 gx = glyph_index(keel::as<keel::u32>('x'));
+    if (m_x_height <= 0) {
+        i16 yMin = 0, yMax = 0;
+        const u32 gx = glyph_index(as<u32>('x'));
         if (gx != 0u) {
             compute_glyph_units_bbox(gx, yMin, yMax);
-            if (yMax > 0) m_xHeight = yMax;
+            if (yMax > 0) m_x_height = yMax;
         }
     }
-    if (m_capHeight <= 0) {
-        keel::i16 yMin = 0, yMax = 0;
-        const keel::u32 gH = glyph_index(keel::as<keel::u32>('H'));
+    if (m_cap_height <= 0) {
+        i16 yMin = 0, yMax = 0;
+        const u32 gH = glyph_index(as<u32>('H'));
         if (gH != 0u) {
             compute_glyph_units_bbox(gH, yMin, yMax);
-            if (yMax > 0) m_capHeight = yMax;
+            if (yMax > 0) m_cap_height = yMax;
         }
     }
     {
-        keel::i16 yMin = 0, yMax = 0;
-        const keel::u32 gp = glyph_index(keel::as<keel::u32>('p'));
+        i16 yMin = 0, yMax = 0;
+        const u32 gp = glyph_index(as<u32>('p'));
         if (gp != 0u) {
             compute_glyph_units_bbox(gp, yMin, yMax);
-            m_descenderBlue = (yMin < 0) ? yMin : m_descender;
+            m_descender_blue = (yMin < 0) ? yMin : m_descender;
         } else {
-            m_descenderBlue = m_descender;
+            m_descender_blue = m_descender;
         }
     }
-    if (m_capHeight <= 0) {
-        m_capHeight = keel::as<keel::i16>(keel::round_i32(keel::as<keel::f32>(m_unitsPerEm) * 0.72f));
+    if (m_cap_height <= 0) {
+        m_cap_height = as<i16>(round_i32(as<f32>(m_units_per_em) * 0.72f));
     }
-    if (m_xHeight <= 0 || m_xHeight >= m_capHeight) {
-        m_xHeight = keel::as<keel::i16>(keel::round_i32(keel::as<keel::f32>(m_capHeight) * 0.72f));
+    if (m_x_height <= 0 || m_x_height >= m_cap_height) {
+        m_x_height = as<i16>(round_i32(as<f32>(m_cap_height) * 0.72f));
     }
 
-    return true;
+    return Error::ok();
 }
 
-bool FontFace::parse_name(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_name(u32 offset, u32 length) noexcept {
     if (length < 6u) return false;
-    keel::u16 count = 0u, strOff = 0u;
-    if (!read_u16(keel::as<keel::usize>(offset) + 2u, count) ||
-        !read_u16(keel::as<keel::usize>(offset) + 4u, strOff)) {
+    u16 count = 0u, strOff = 0u;
+    if (!read_u16(as<usize>(offset) + 2u, count) ||
+        !read_u16(as<usize>(offset) + 4u, strOff)) {
         return false;
     }
-    const keel::usize storageBase = keel::as<keel::usize>(offset) + strOff;
+    const usize storageBase = as<usize>(offset) + strOff;
 
-    keel::i32 bestFamRank = -1;
-    keel::i32 bestSubRank = -1;
+    i32 bestFamRank = -1;
+    i32 bestSubRank = -1;
 
-    auto decodeRecord = [&](keel::u16 platId, keel::u16 recOff, keel::u16 recLen, keel::SmallString<64>& out) {
+    auto decodeRecord = [&](u16 platId, u16 recOff, u16 recLen, SmallString<64>& out) {
         out.clear();
-        const keel::usize start = storageBase + recOff;
-        if (start + recLen > m_size) return;
+        const usize start = storageBase + recOff;
+        if (start + recLen > m_data.size()) return;
         if (platId == 3u || platId == 0u) {
-            for (keel::u32 i = 0u; i + 1u < recLen; i += 2u) {
-                keel::u16 cu = 0u;
+            for (u32 i = 0u; i + 1u < recLen; i += 2u) {
+                u16 cu = 0u;
                 if (!read_u16(start + i, cu)) break;
                 append_utf8(out, cu);
             }
         } else if (platId == 1u) {
-            for (keel::u32 i = 0u; i < recLen; ++i) {
-                keel::u8 ch = 0u;
+            for (u32 i = 0u; i < recLen; ++i) {
+                u8 ch = 0u;
                 if (!read_u8(start + i, ch)) break;
                 if (ch >= 0x20u && ch < 0x7Fu) {
                     append_utf8(out, ch);
@@ -1323,9 +1346,9 @@ bool FontFace::parse_name(keel::u32 offset, keel::u32 length) noexcept {
         }
     };
 
-    for (keel::u16 i = 0u; i < count; ++i) {
-        const keel::usize r = keel::as<keel::usize>(offset) + 6u + keel::as<keel::usize>(i) * 12u;
-        keel::u16 platId = 0u, encId = 0u, langId = 0u, nameId = 0u, recLen = 0u, recOff = 0u;
+    for (u16 i = 0u; i < count; ++i) {
+        const usize r = as<usize>(offset) + 6u + as<usize>(i) * 12u;
+        u16 platId = 0u, encId = 0u, langId = 0u, nameId = 0u, recLen = 0u, recOff = 0u;
         if (!read_u16(r, platId) || !read_u16(r + 2u, encId) || !read_u16(r + 4u, langId) ||
             !read_u16(r + 6u, nameId) || !read_u16(r + 8u, recLen) || !read_u16(r + 10u, recOff)) {
             break;
@@ -1333,21 +1356,21 @@ bool FontFace::parse_name(keel::u32 offset, keel::u32 length) noexcept {
         if (recLen == 0u) continue;
         if (nameId != 1u && nameId != 2u && nameId != 16u && nameId != 17u) continue;
 
-        keel::i32 rank = 0;
+        i32 rank = 0;
         if (platId == 3u && encId == 1u && langId == 0x0409u) rank = 100;
         else if (platId == 3u && encId == 1u) rank = 80;
         else if (platId == 0u) rank = 70;
         else if (platId == 1u && encId == 0u && langId == 0u) rank = 50;
         else continue;
 
-        if (nameId == 16u || nameId == 17u) rank += 20; // Prefer typographic family/subfamily when present
+        if (nameId == 16u || nameId == 17u) rank += 20;
 
         if ((nameId == 1u || nameId == 16u) && rank > bestFamRank) {
             bestFamRank = rank;
-            decodeRecord(platId, recOff, recLen, m_familyName);
+            decodeRecord(platId, recOff, recLen, m_family_name);
         } else if ((nameId == 2u || nameId == 17u) && rank > bestSubRank) {
             bestSubRank = rank;
-            decodeRecord(platId, recOff, recLen, m_subfamilyName);
+            decodeRecord(platId, recOff, recLen, m_subfamily_name);
         }
     }
     return true;
@@ -1357,28 +1380,28 @@ bool FontFace::parse_name(keel::u32 offset, keel::u32 length) noexcept {
 // Unicode cmap Parsing & Lookup (Format 12, 4, 6, 0) + O(1) ASCII LUT
 // ==============================================================================
 
-bool FontFace::parse_cmap(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_cmap(u32 offset, u32 length) noexcept {
     if (length < 4u) return false;
-    keel::u16 numRecords = 0u;
-    if (!read_u16(keel::as<keel::usize>(offset) + 2u, numRecords)) return false;
+    u16 numRecords = 0u;
+    if (!read_u16(as<usize>(offset) + 2u, numRecords)) return false;
 
-    keel::i32 bestRank = -1;
-    keel::u32 bestSubOff = 0u;
-    keel::u16 bestFmt = 0u;
+    i32 bestRank = -1;
+    u32 bestSubOff = 0u;
+    u16 bestFmt = 0u;
 
-    for (keel::u16 i = 0u; i < numRecords; ++i) {
-        const keel::usize recOff = keel::as<keel::usize>(offset) + 4u + keel::as<keel::usize>(i) * 8u;
-        keel::u16 platId = 0u, encId = 0u;
-        keel::u32 subRel = 0u;
+    for (u16 i = 0u; i < numRecords; ++i) {
+        const usize recOff = as<usize>(offset) + 4u + as<usize>(i) * 8u;
+        u16 platId = 0u, encId = 0u;
+        u32 subRel = 0u;
         if (!read_u16(recOff, platId) || !read_u16(recOff + 2u, encId) || !read_u32(recOff + 4u, subRel)) {
             break;
         }
-        const keel::usize subAbs = keel::as<keel::usize>(offset) + keel::as<keel::usize>(subRel);
-        keel::u16 fmt = 0u;
+        const usize subAbs = as<usize>(offset) + as<usize>(subRel);
+        u16 fmt = 0u;
         if (!read_u16(subAbs, fmt)) continue;
         if (fmt != 12u && fmt != 4u && fmt != 6u && fmt != 0u) continue;
 
-        keel::i32 rank = 0;
+        i32 rank = 0;
         if (fmt == 12u && ((platId == 3u && encId == 10u) || (platId == 0u && (encId == 4u || encId == 6u)))) {
             rank = 100;
         } else if (fmt == 4u && ((platId == 3u && encId == 1u) || (platId == 0u && encId == 3u))) {
@@ -1395,7 +1418,7 @@ bool FontFace::parse_cmap(keel::u32 offset, keel::u32 length) noexcept {
 
         if (rank > bestRank) {
             bestRank = rank;
-            bestSubOff = keel::as<keel::u32>(subAbs);
+            bestSubOff = as<u32>(subAbs);
             bestFmt = fmt;
         }
     }
@@ -1403,35 +1426,35 @@ bool FontFace::parse_cmap(keel::u32 offset, keel::u32 length) noexcept {
     if (bestRank < 0) {
         return false;
     }
-    m_cmapSubtableOffset = bestSubOff;
-    m_cmapFormat = bestFmt;
+    m_cmap_subtable_offset = bestSubOff;
+    m_cmap_format = bestFmt;
     return true;
 }
 
-keel::u32 FontFace::glyph_index(keel::u32 codepoint) const noexcept {
+u32 FontFace::glyph_index(u32 codepoint) const noexcept {
     if (!m_valid) return 0u;
     if (codepoint < 128u) {
-        return m_asciiGlyphs[codepoint];
+        return m_ascii_glyphs[codepoint];
     }
     return lookup_cmap_uncached(codepoint);
 }
 
-keel::u32 FontFace::lookup_cmap_uncached(keel::u32 codepoint) const noexcept {
-    if (m_cmapSubtableOffset == 0u) {
+u32 FontFace::lookup_cmap_uncached(u32 codepoint) const noexcept {
+    if (m_cmap_subtable_offset == 0u) {
         return 0u;
     }
 
-    const keel::usize sub = keel::as<keel::usize>(m_cmapSubtableOffset);
+    const usize sub = as<usize>(m_cmap_subtable_offset);
 
-    if (m_cmapFormat == 12u) {
-        keel::u32 numGroups = 0u;
+    if (m_cmap_format == 12u) {
+        u32 numGroups = 0u;
         if (!read_u32(sub + 12u, numGroups) || numGroups == 0u) return 0u;
-        keel::u32 lo = 0u;
-        keel::u32 hi = numGroups;
+        u32 lo = 0u;
+        u32 hi = numGroups;
         while (lo < hi) {
-            const keel::u32 mid = lo + ((hi - lo) >> 1u);
-            const keel::usize gOff = sub + 16u + keel::as<keel::usize>(mid) * 12u;
-            keel::u32 startCp = 0u, endCp = 0u, startGid = 0u;
+            const u32 mid = lo + ((hi - lo) >> 1u);
+            const usize gOff = sub + 16u + as<usize>(mid) * 12u;
+            u32 startCp = 0u, endCp = 0u, startGid = 0u;
             if (!read_u32(gOff, startCp) || !read_u32(gOff + 4u, endCp) || !read_u32(gOff + 8u, startGid)) {
                 return 0u;
             }
@@ -1440,29 +1463,29 @@ keel::u32 FontFace::lookup_cmap_uncached(keel::u32 codepoint) const noexcept {
             } else if (codepoint > endCp) {
                 lo = mid + 1u;
             } else {
-                const keel::u32 gid = startGid + (codepoint - startCp);
-                return (gid < m_numGlyphs) ? gid : 0u;
+                const u32 gid = startGid + (codepoint - startCp);
+                return (gid < m_num_glyphs) ? gid : 0u;
             }
         }
         return 0u;
     }
 
-    if (m_cmapFormat == 4u) {
+    if (m_cmap_format == 4u) {
         if (codepoint > 0xFFFFu) return 0u;
-        keel::u16 segCountX2 = 0u;
+        u16 segCountX2 = 0u;
         if (!read_u16(sub + 6u, segCountX2) || segCountX2 < 2u) return 0u;
-        const keel::u32 segCount = keel::as<keel::u32>(segCountX2) >> 1u;
-        const keel::usize endCodesOff = sub + 14u;
-        const keel::usize startCodesOff = endCodesOff + segCountX2 + 2u;
-        const keel::usize idDeltaOff = startCodesOff + segCountX2;
-        const keel::usize idRangeOff = idDeltaOff + segCountX2;
+        const u32 segCount = as<u32>(segCountX2) >> 1u;
+        const usize endCodesOff = sub + 14u;
+        const usize startCodesOff = endCodesOff + segCountX2 + 2u;
+        const usize idDeltaOff = startCodesOff + segCountX2;
+        const usize idRangeOff = idDeltaOff + segCountX2;
 
-        keel::u32 lo = 0u;
-        keel::u32 hi = segCount;
+        u32 lo = 0u;
+        u32 hi = segCount;
         while (lo < hi) {
-            const keel::u32 mid = lo + ((hi - lo) >> 1u);
-            keel::u16 endC = 0u;
-            if (!read_u16(endCodesOff + keel::as<keel::usize>(mid) * 2u, endC)) return 0u;
+            const u32 mid = lo + ((hi - lo) >> 1u);
+            u16 endC = 0u;
+            if (!read_u16(endCodesOff + as<usize>(mid) * 2u, endC)) return 0u;
             if (codepoint > endC) {
                 lo = mid + 1u;
             } else {
@@ -1471,9 +1494,9 @@ keel::u32 FontFace::lookup_cmap_uncached(keel::u32 codepoint) const noexcept {
         }
         if (lo >= segCount) return 0u;
 
-        keel::u16 startC = 0u, endC = 0u, rangeOff = 0u;
-        keel::i16 delta = 0;
-        const keel::usize idx2 = keel::as<keel::usize>(lo) * 2u;
+        u16 startC = 0u, endC = 0u, rangeOff = 0u;
+        i16 delta = 0;
+        const usize idx2 = as<usize>(lo) * 2u;
         if (!read_u16(startCodesOff + idx2, startC) ||
             !read_u16(endCodesOff + idx2, endC) ||
             !read_i16(idDeltaOff + idx2, delta) ||
@@ -1482,36 +1505,36 @@ keel::u32 FontFace::lookup_cmap_uncached(keel::u32 codepoint) const noexcept {
         }
         if (codepoint < startC || codepoint > endC) return 0u;
 
-        keel::u32 gid = 0u;
+        u32 gid = 0u;
         if (rangeOff == 0u) {
-            gid = keel::as<keel::u16>(keel::as<keel::i32>(codepoint) + keel::as<keel::i32>(delta));
+            gid = as<u16>(as<i32>(codepoint) + as<i32>(delta));
         } else {
-            const keel::usize glyphIdAddr = idRangeOff + idx2 + keel::as<keel::usize>(rangeOff) +
-                                            keel::as<keel::usize>(codepoint - startC) * 2u;
-            keel::u16 rawGid = 0u;
+            const usize glyphIdAddr = idRangeOff + idx2 + as<usize>(rangeOff) +
+                                      as<usize>(codepoint - startC) * 2u;
+            u16 rawGid = 0u;
             if (!read_u16(glyphIdAddr, rawGid) || rawGid == 0u) return 0u;
-            gid = keel::as<keel::u16>(keel::as<keel::i32>(rawGid) + keel::as<keel::i32>(delta));
+            gid = as<u16>(as<i32>(rawGid) + as<i32>(delta));
         }
-        return (gid < m_numGlyphs) ? gid : 0u;
+        return (gid < m_num_glyphs) ? gid : 0u;
     }
 
-    if (m_cmapFormat == 6u) {
+    if (m_cmap_format == 6u) {
         if (codepoint > 0xFFFFu) return 0u;
-        keel::u16 firstCode = 0u, entryCount = 0u;
+        u16 firstCode = 0u, entryCount = 0u;
         if (!read_u16(sub + 6u, firstCode) || !read_u16(sub + 8u, entryCount)) return 0u;
-        if (codepoint < firstCode || codepoint >= keel::as<keel::u32>(firstCode) + keel::as<keel::u32>(entryCount)) {
+        if (codepoint < firstCode || codepoint >= as<u32>(firstCode) + as<u32>(entryCount)) {
             return 0u;
         }
-        keel::u16 gid = 0u;
-        if (!read_u16(sub + 10u + keel::as<keel::usize>(codepoint - firstCode) * 2u, gid)) return 0u;
-        return (gid < m_numGlyphs) ? gid : 0u;
+        u16 gid = 0u;
+        if (!read_u16(sub + 10u + as<usize>(codepoint - firstCode) * 2u, gid)) return 0u;
+        return (gid < m_num_glyphs) ? gid : 0u;
     }
 
-    if (m_cmapFormat == 0u) {
+    if (m_cmap_format == 0u) {
         if (codepoint >= 256u) return 0u;
-        keel::u8 gid = 0u;
+        u8 gid = 0u;
         if (!read_u8(sub + 6u + codepoint, gid)) return 0u;
-        return (gid < m_numGlyphs) ? gid : 0u;
+        return (gid < m_num_glyphs) ? gid : 0u;
     }
 
     return 0u;
@@ -1521,15 +1544,15 @@ keel::u32 FontFace::lookup_cmap_uncached(keel::u32 codepoint) const noexcept {
 // Variable Fonts (`fvar`, `avar`, `gvar` with IUP, `HVAR`)
 // ==============================================================================
 
-bool FontFace::parse_fvar(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_fvar(u32 offset, u32 length) {
     if (length < 16u) return false;
-    keel::u16 major = 0u, axesOff = 0u, axisCount = 0u, axisSize = 0u, instCount = 0u, instSize = 0u;
+    u16 major = 0u, axesOff = 0u, axisCount = 0u, axisSize = 0u, instCount = 0u, instSize = 0u;
     if (!read_u16(offset, major) || major != 1u ||
-        !read_u16(keel::as<keel::usize>(offset) + 4u, axesOff) ||
-        !read_u16(keel::as<keel::usize>(offset) + 8u, axisCount) ||
-        !read_u16(keel::as<keel::usize>(offset) + 10u, axisSize) ||
-        !read_u16(keel::as<keel::usize>(offset) + 12u, instCount) ||
-        !read_u16(keel::as<keel::usize>(offset) + 14u, instSize)) {
+        !read_u16(as<usize>(offset) + 4u, axesOff) ||
+        !read_u16(as<usize>(offset) + 8u, axisCount) ||
+        !read_u16(as<usize>(offset) + 10u, axisSize) ||
+        !read_u16(as<usize>(offset) + 12u, instCount) ||
+        !read_u16(as<usize>(offset) + 14u, instSize)) {
         return false;
     }
     if (axisCount == 0u || axisCount > 64u || axisSize < 20u) {
@@ -1537,302 +1560,311 @@ bool FontFace::parse_fvar(keel::u32 offset, keel::u32 length) noexcept {
     }
 
     m_axes.clear();
-    m_userCoords.clear();
-    m_normCoords.clear();
-    m_namedInstances.clear();
+    m_user_coords.clear();
+    m_norm_coords.clear();
+    m_named_instances.clear();
 
-    const keel::usize axesBase = keel::as<keel::usize>(offset) + axesOff;
-    for (keel::u16 i = 0u; i < axisCount; ++i) {
-        const keel::usize rec = axesBase + keel::as<keel::usize>(i) * axisSize;
-        keel::u32 tag = 0u;
-        keel::i32 minFx = 0, defFx = 0, maxFx = 0;
-        keel::u16 flags = 0u, nameId = 0u;
+    const usize axesBase = as<usize>(offset) + axesOff;
+    for (u16 i = 0u; i < axisCount; ++i) {
+        const usize rec = axesBase + as<usize>(i) * axisSize;
+        u32 tag = 0u;
+        i32 minFx = 0, defFx = 0, maxFx = 0;
+        u16 flags = 0u, nameId = 0u;
         if (!read_u32(rec, tag) || !read_i32(rec + 4u, minFx) || !read_i32(rec + 8u, defFx) ||
             !read_i32(rec + 12u, maxFx) || !read_u16(rec + 16u, flags) || !read_u16(rec + 18u, nameId)) {
             m_axes.clear();
-            m_userCoords.clear();
-            m_normCoords.clear();
+            m_user_coords.clear();
+            m_norm_coords.clear();
             return false;
         }
         VariationAxis ax{};
         ax.tag = tag;
-        ax.minValue = keel::as<keel::f32>(minFx) / 65536.0f;
-        ax.defaultValue = keel::as<keel::f32>(defFx) / 65536.0f;
-        ax.maxValue = keel::as<keel::f32>(maxFx) / 65536.0f;
+        ax.min_value = as<f32>(minFx) / 65536.0f;
+        ax.default_value = as<f32>(defFx) / 65536.0f;
+        ax.max_value = as<f32>(maxFx) / 65536.0f;
         ax.flags = flags;
-        ax.nameId = nameId;
+        ax.name_id = nameId;
         m_axes.push_back(ax);
-        m_userCoords.push_back(ax.defaultValue);
-        m_normCoords.push_back(0.0f);
+        m_user_coords.push_back(ax.default_value);
+        m_norm_coords.push_back(0.0f);
     }
 
-    const keel::usize instBase = axesBase + keel::as<keel::usize>(axisCount) * axisSize;
+    const usize instBase = axesBase + as<usize>(axisCount) * axisSize;
     if (instCount > 0u && instSize >= 4u + axisCount * 4u) {
-        for (keel::u16 i = 0u; i < instCount; ++i) {
-            const keel::usize rec = instBase + keel::as<keel::usize>(i) * instSize;
-            keel::u16 subId = 0u;
+        for (u16 i = 0u; i < instCount; ++i) {
+            const usize rec = instBase + as<usize>(i) * instSize;
+            u16 subId = 0u;
             if (!read_u16(rec, subId)) break;
             NamedInstance inst{};
-            inst.subfamilyNameId = subId;
+            inst.subfamily_name_id = subId;
             bool ok = true;
-            for (keel::u16 a = 0u; a < axisCount; ++a) {
-                keel::i32 cFx = 0;
-                if (!read_i32(rec + 4u + keel::as<keel::usize>(a) * 4u, cFx)) {
+            for (u16 a = 0u; a < axisCount; ++a) {
+                i32 cFx = 0;
+                if (!read_i32(rec + 4u + as<usize>(a) * 4u, cFx)) {
                     ok = false;
                     break;
                 }
-                inst.coords.push_back(keel::as<keel::f32>(cFx) / 65536.0f);
+                inst.coords.push_back(as<f32>(cFx) / 65536.0f);
             }
             if (ok) {
-                m_namedInstances.push_back(keel::move(inst));
+                m_named_instances.push_back(move(inst));
             }
         }
     }
 
-    m_hasActiveVariation = false;
+    m_has_active_variation = false;
     return true;
 }
 
-bool FontFace::parse_avar(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_avar(u32 offset, u32 length) {
     if (length < 8u || m_axes.empty()) return false;
-    keel::u16 major = 0u, axisCount = 0u;
+    u16 major = 0u, axisCount = 0u;
     if (!read_u16(offset, major) || major != 1u ||
-        !read_u16(keel::as<keel::usize>(offset) + 6u, axisCount) ||
+        !read_u16(as<usize>(offset) + 6u, axisCount) ||
         axisCount != m_axes.size()) {
         return false;
     }
 
-    m_avarMaps.resize(axisCount);
-    keel::usize cursor = keel::as<keel::usize>(offset) + 8u;
-    for (keel::u16 a = 0u; a < axisCount; ++a) {
-        keel::u16 mapCount = 0u;
+    m_avar_maps.clear();
+    m_avar_maps.reserve(axisCount);
+    for (u16 a = 0u; a < axisCount; ++a) {
+        m_avar_maps.push_back(Array<AvarSegment>(m_alloc));
+    }
+    usize cursor = as<usize>(offset) + 8u;
+    for (u16 a = 0u; a < axisCount; ++a) {
+        u16 mapCount = 0u;
         if (!read_u16(cursor, mapCount)) {
-            m_avarMaps.clear();
+            m_avar_maps.clear();
             return false;
         }
         cursor += 2u;
-        m_avarMaps[a].reserve(mapCount);
-        for (keel::u16 m = 0u; m < mapCount; ++m) {
-            keel::i16 fromC = 0, toC = 0;
+        m_avar_maps[a].reserve(mapCount);
+        for (u16 m = 0u; m < mapCount; ++m) {
+            i16 fromC = 0, toC = 0;
             if (!read_i16(cursor, fromC) || !read_i16(cursor + 2u, toC)) {
-                m_avarMaps.clear();
+                m_avar_maps.clear();
                 return false;
             }
             cursor += 4u;
-            m_avarMaps[a].push_back(AvarSegment{
-                keel::as<keel::f32>(fromC) / 16384.0f,
-                keel::as<keel::f32>(toC) / 16384.0f
+            m_avar_maps[a].push_back(AvarSegment{
+                as<f32>(fromC) / 16384.0f,
+                as<f32>(toC) / 16384.0f
             });
         }
     }
     return true;
 }
 
-bool FontFace::parse_gvar(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_gvar(u32 offset, u32 length) noexcept {
     if (length < 20u) return false;
-    keel::u16 major = 0u;
+    u16 major = 0u;
     if (!read_u16(offset, major) || major != 1u ||
-        !read_u16(keel::as<keel::usize>(offset) + 4u, m_gvarAxisCount) ||
-        !read_u16(keel::as<keel::usize>(offset) + 6u, m_gvarSharedTupleCount) ||
-        !read_u32(keel::as<keel::usize>(offset) + 8u, m_gvarSharedTuplesOffset) ||
-        !read_u16(keel::as<keel::usize>(offset) + 12u, m_gvarGlyphCount) ||
-        !read_u16(keel::as<keel::usize>(offset) + 14u, m_gvarFlags) ||
-        !read_u32(keel::as<keel::usize>(offset) + 16u, m_gvarDataArrayOffset)) {
+        !read_u16(as<usize>(offset) + 4u, m_gvar_axis_count) ||
+        !read_u16(as<usize>(offset) + 6u, m_gvar_shared_tuple_count) ||
+        !read_u32(as<usize>(offset) + 8u, m_gvar_shared_tuples_offset) ||
+        !read_u16(as<usize>(offset) + 12u, m_gvar_glyph_count) ||
+        !read_u16(as<usize>(offset) + 14u, m_gvar_flags) ||
+        !read_u32(as<usize>(offset) + 16u, m_gvar_data_array_offset)) {
         return false;
     }
-    if (m_gvarAxisCount != m_axes.size()) {
-        m_gvarOffset = 0u;
+    if (m_gvar_axis_count != m_axes.size()) {
+        m_gvar_offset = 0u;
         return false;
     }
-    m_gvarOffset = offset;
-    m_gvarLength = length;
+    m_gvar_offset = offset;
+    m_gvar_length = length;
     return true;
 }
 
-bool FontFace::parse_hvar(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_hvar(u32 offset, u32 length) noexcept {
     if (length < 20u) return false;
-    keel::u16 major = 0u;
-    keel::u32 ivsRel = 0u, advMapRel = 0u;
+    u16 major = 0u;
+    u32 ivsRel = 0u, advMapRel = 0u;
     if (!read_u16(offset, major) || major != 1u ||
-        !read_u32(keel::as<keel::usize>(offset) + 4u, ivsRel) ||
-        !read_u32(keel::as<keel::usize>(offset) + 8u, advMapRel) ||
+        !read_u32(as<usize>(offset) + 4u, ivsRel) ||
+        !read_u32(as<usize>(offset) + 8u, advMapRel) ||
         ivsRel == 0u) {
         return false;
     }
-    m_hvarOffset = offset;
-    m_hvarIvsOffset = offset + ivsRel;
-    m_hvarAdvMapOffset = (advMapRel != 0u) ? (offset + advMapRel) : 0u;
+    m_hvar_offset = offset;
+    m_hvar_ivs_offset = offset + ivsRel;
+    m_hvar_adv_map_offset = (advMapRel != 0u) ? (offset + advMapRel) : 0u;
     return true;
 }
 
-keel::f32 FontFace::normalize_axis_value(keel::usize axisIdx, keel::f32 userValue) const noexcept {
-    const VariationAxis& ax = m_axes[axisIdx];
-    const keel::f32 v = keel::clamp(userValue, ax.minValue, ax.maxValue);
-    keel::f32 norm = 0.0f;
-    if (v < ax.defaultValue && ax.defaultValue > ax.minValue) {
-        norm = (v - ax.defaultValue) / (ax.defaultValue - ax.minValue);
-    } else if (v > ax.defaultValue && ax.maxValue > ax.defaultValue) {
-        norm = (v - ax.defaultValue) / (ax.maxValue - ax.defaultValue);
+f32 FontFace::normalize_axis_value(usize axis_idx, f32 user_value) const noexcept {
+    const VariationAxis& ax = m_axes[axis_idx];
+    const f32 v = clamp(user_value, ax.min_value, ax.max_value);
+    f32 norm = 0.0f;
+    if (v < ax.default_value && ax.default_value > ax.min_value) {
+        norm = (v - ax.default_value) / (ax.default_value - ax.min_value);
+    } else if (v > ax.default_value && ax.max_value > ax.default_value) {
+        norm = (v - ax.default_value) / (ax.max_value - ax.default_value);
     }
 
-    if (axisIdx < m_avarMaps.size() && m_avarMaps[axisIdx].size() >= 2u) {
-        const auto& segs = m_avarMaps[axisIdx];
-        if (norm <= segs[0].fromCoord) {
-            return segs[0].toCoord;
+    if (axis_idx < m_avar_maps.size() && m_avar_maps[axis_idx].size() >= 2u) {
+        const auto& segs = m_avar_maps[axis_idx];
+        if (norm <= segs[0].from_coord) {
+            return segs[0].to_coord;
         }
-        const keel::usize last = segs.size() - 1u;
-        if (norm >= segs[last].fromCoord) {
-            return segs[last].toCoord;
+        const usize last = segs.size() - 1u;
+        if (norm >= segs[last].from_coord) {
+            return segs[last].to_coord;
         }
-        for (keel::usize i = 0u; i + 1u < segs.size(); ++i) {
-            if (norm >= segs[i].fromCoord && norm <= segs[i + 1u].fromCoord) {
-                const keel::f32 span = segs[i + 1u].fromCoord - segs[i].fromCoord;
-                if (span <= 1.0e-6f) return segs[i].toCoord;
-                const keel::f32 t = (norm - segs[i].fromCoord) / span;
-                return segs[i].toCoord + t * (segs[i + 1u].toCoord - segs[i].toCoord);
+        for (usize i = 0u; i + 1u < segs.size(); ++i) {
+            if (norm >= segs[i].from_coord && norm <= segs[i + 1u].from_coord) {
+                const f32 span = segs[i + 1u].from_coord - segs[i].from_coord;
+                if (span <= 1.0e-6f) return segs[i].to_coord;
+                const f32 t = (norm - segs[i].from_coord) / span;
+                return segs[i].to_coord + t * (segs[i + 1u].to_coord - segs[i].to_coord);
             }
         }
     }
-    return keel::clamp(norm, -1.0f, 1.0f);
+    return clamp(norm, -1.0f, 1.0f);
 }
 
 void FontFace::update_has_active_variation() noexcept {
     bool active = false;
-    for (keel::usize i = 0u; i < m_normCoords.size(); ++i) {
-        if (keel::abs(m_normCoords[i]) > 1.0e-5f) {
+    for (usize i = 0u; i < m_norm_coords.size(); ++i) {
+        if (abs(m_norm_coords[i]) > 1.0e-5f) {
             active = true;
             break;
         }
     }
-    m_hasActiveVariation = active;
+    m_has_active_variation = active;
 }
 
-bool FontFace::set_variation(keel::u32 axisTag, keel::f32 userValue) noexcept {
-    for (keel::usize i = 0u; i < m_axes.size(); ++i) {
-        if (m_axes[i].tag == axisTag) {
-            m_userCoords[i] = keel::clamp(userValue, m_axes[i].minValue, m_axes[i].maxValue);
-            m_normCoords[i] = normalize_axis_value(i, m_userCoords[i]);
+Error FontFace::set_variation(u32 axis_tag, f32 user_value) noexcept {
+    if (!is_finite(user_value)) {
+        return Error{ErrorCode::InvalidArgument, 0};
+    }
+    for (usize i = 0u; i < m_axes.size(); ++i) {
+        if (m_axes[i].tag == axis_tag) {
+            m_user_coords[i] = clamp(user_value, m_axes[i].min_value, m_axes[i].max_value);
+            m_norm_coords[i] = normalize_axis_value(i, m_user_coords[i]);
             update_has_active_variation();
-            return true;
+            return Error::ok();
         }
     }
-    return false;
+    return Error{ErrorCode::NotFound, 0};
 }
 
-void FontFace::set_variations(keel::ArrayRef<VariationCoord> coords) noexcept {
-    for (keel::usize i = 0u; i < coords.size(); ++i) {
+void FontFace::set_variations(ArrayRef<VariationCoord> coords) noexcept {
+    for (usize i = 0u; i < coords.size(); ++i) {
         (void)set_variation(coords[i].tag, coords[i].value);
     }
 }
 
-bool FontFace::set_named_instance(keel::usize instanceIndex) noexcept {
-    if (instanceIndex >= m_namedInstances.size()) return false;
-    const auto& inst = m_namedInstances[instanceIndex];
-    const keel::usize n = keel::min(inst.coords.size(), m_axes.size());
-    for (keel::usize i = 0u; i < n; ++i) {
-        m_userCoords[i] = keel::clamp(inst.coords[i], m_axes[i].minValue, m_axes[i].maxValue);
-        m_normCoords[i] = normalize_axis_value(i, m_userCoords[i]);
+Error FontFace::set_named_instance(usize instance_index) noexcept {
+    if (instance_index >= m_named_instances.size()) {
+        return Error{ErrorCode::OutOfRange, 0};
+    }
+    const auto& inst = m_named_instances[instance_index];
+    const usize n = min(inst.coords.size(), m_axes.size());
+    for (usize i = 0u; i < n; ++i) {
+        m_user_coords[i] = clamp(inst.coords[i], m_axes[i].min_value, m_axes[i].max_value);
+        m_norm_coords[i] = normalize_axis_value(i, m_user_coords[i]);
     }
     update_has_active_variation();
-    return true;
+    return Error::ok();
 }
 
 void FontFace::reset_variations() noexcept {
-    for (keel::usize i = 0u; i < m_axes.size(); ++i) {
-        m_userCoords[i] = m_axes[i].defaultValue;
-        m_normCoords[i] = 0.0f;
+    for (usize i = 0u; i < m_axes.size(); ++i) {
+        m_user_coords[i] = m_axes[i].default_value;
+        m_norm_coords[i] = 0.0f;
     }
-    m_hasActiveVariation = false;
+    m_has_active_variation = false;
 }
 
-keel::f32 FontFace::evaluate_item_variation_store(
-    keel::u32 ivsOff,
-    keel::u16 outerIdx,
-    keel::u16 innerIdx
+f32 FontFace::evaluate_item_variation_store(
+    u32 ivs_off,
+    u16 outer_idx,
+    u16 inner_idx
 ) const noexcept {
-    if (ivsOff == 0u) return 0.0f;
-    const keel::usize base = keel::as<keel::usize>(ivsOff);
-    keel::u16 fmt = 0u, ivdCount = 0u;
-    keel::u32 regListRel = 0u;
+    if (ivs_off == 0u) return 0.0f;
+    const usize base = as<usize>(ivs_off);
+    u16 fmt = 0u, ivdCount = 0u;
+    u32 regListRel = 0u;
     if (!read_u16(base, fmt) || fmt != 1u ||
         !read_u32(base + 2u, regListRel) ||
         !read_u16(base + 6u, ivdCount) ||
-        outerIdx >= ivdCount) {
+        outer_idx >= ivdCount) {
         return 0.0f;
     }
 
-    keel::u32 ivdRel = 0u;
-    if (!read_u32(base + 8u + keel::as<keel::usize>(outerIdx) * 4u, ivdRel) || ivdRel == 0u) {
+    u32 ivdRel = 0u;
+    if (!read_u32(base + 8u + as<usize>(outer_idx) * 4u, ivdRel) || ivdRel == 0u) {
         return 0.0f;
     }
-    const keel::usize ivdOff = base + ivdRel;
-    keel::u16 itemCount = 0u, wordDeltaCount = 0u, regionIdxCount = 0u;
+    const usize ivdOff = base + ivdRel;
+    u16 itemCount = 0u, wordDeltaCount = 0u, regionIdxCount = 0u;
     if (!read_u16(ivdOff, itemCount) || !read_u16(ivdOff + 2u, wordDeltaCount) ||
-        !read_u16(ivdOff + 4u, regionIdxCount) || innerIdx >= itemCount) {
+        !read_u16(ivdOff + 4u, regionIdxCount) || inner_idx >= itemCount) {
         return 0.0f;
     }
 
     const bool longWords = (wordDeltaCount & 0x8000u) != 0u;
-    const keel::u16 shortCount = wordDeltaCount & 0x7FFFu;
+    const u16 shortCount = wordDeltaCount & 0x7FFFu;
     if (shortCount > regionIdxCount) return 0.0f;
 
-    const keel::usize regListBase = base + regListRel;
-    keel::u16 regAxisCount = 0u, regCount = 0u;
+    const usize regListBase = base + regListRel;
+    u16 regAxisCount = 0u, regCount = 0u;
     if (!read_u16(regListBase, regAxisCount) || !read_u16(regListBase + 2u, regCount) ||
-        regAxisCount != m_normCoords.size()) {
+        regAxisCount != m_norm_coords.size()) {
         return 0.0f;
     }
 
-    const keel::usize regionIdxsOff = ivdOff + 6u;
-    const keel::usize deltaSetOff = regionIdxsOff + keel::as<keel::usize>(regionIdxCount) * 2u;
-    const keel::usize rowBytes = longWords
-        ? (keel::as<keel::usize>(shortCount) * 4u + keel::as<keel::usize>(regionIdxCount - shortCount) * 2u)
-        : (keel::as<keel::usize>(shortCount) * 2u + keel::as<keel::usize>(regionIdxCount - shortCount));
-    keel::usize rowPos = deltaSetOff + keel::as<keel::usize>(innerIdx) * rowBytes;
+    const usize regionIdxsOff = ivdOff + 6u;
+    const usize deltaSetOff = regionIdxsOff + as<usize>(regionIdxCount) * 2u;
+    const usize rowBytes = longWords
+        ? (as<usize>(shortCount) * 4u + as<usize>(regionIdxCount - shortCount) * 2u)
+        : (as<usize>(shortCount) * 2u + as<usize>(regionIdxCount - shortCount));
+    usize rowPos = deltaSetOff + as<usize>(inner_idx) * rowBytes;
 
-    keel::f32 totalDelta = 0.0f;
-    for (keel::u16 r = 0u; r < regionIdxCount; ++r) {
-        keel::i32 delta = 0;
+    f32 totalDelta = 0.0f;
+    for (u16 r = 0u; r < regionIdxCount; ++r) {
+        i32 delta = 0;
         if (longWords) {
             if (r < shortCount) {
                 if (!read_i32(rowPos, delta)) break;
                 rowPos += 4u;
             } else {
-                keel::i16 d16 = 0;
+                i16 d16 = 0;
                 if (!read_i16(rowPos, d16)) break;
                 delta = d16;
                 rowPos += 2u;
             }
         } else {
             if (r < shortCount) {
-                keel::i16 d16 = 0;
+                i16 d16 = 0;
                 if (!read_i16(rowPos, d16)) break;
                 delta = d16;
                 rowPos += 2u;
             } else {
-                keel::u8 d8 = 0u;
+                u8 d8 = 0u;
                 if (!read_u8(rowPos++, d8)) break;
-                delta = keel::as<keel::i8>(d8);
+                delta = as<i8>(d8);
             }
         }
         if (delta == 0) continue;
 
-        keel::u16 regIdx = 0u;
-        if (!read_u16(regionIdxsOff + keel::as<keel::usize>(r) * 2u, regIdx) || regIdx >= regCount) continue;
+        u16 regIdx = 0u;
+        if (!read_u16(regionIdxsOff + as<usize>(r) * 2u, regIdx) || regIdx >= regCount) continue;
 
-        const keel::usize regOff = regListBase + 4u + keel::as<keel::usize>(regIdx) * keel::as<keel::usize>(regAxisCount) * 6u;
-        keel::f32 scalar = 1.0f;
-        for (keel::u16 a = 0u; a < regAxisCount; ++a) {
-            keel::i16 s14 = 0, p14 = 0, e14 = 0;
-            const keel::usize axOff = regOff + keel::as<keel::usize>(a) * 6u;
+        const usize regOff = regListBase + 4u + as<usize>(regIdx) * as<usize>(regAxisCount) * 6u;
+        f32 scalar = 1.0f;
+        for (u16 a = 0u; a < regAxisCount; ++a) {
+            i16 s14 = 0, p14 = 0, e14 = 0;
+            const usize axOff = regOff + as<usize>(a) * 6u;
             if (!read_i16(axOff, s14) || !read_i16(axOff + 2u, p14) || !read_i16(axOff + 4u, e14)) {
                 scalar = 0.0f;
                 break;
             }
-            const keel::f32 start = keel::as<keel::f32>(s14) / 16384.0f;
-            const keel::f32 peak = keel::as<keel::f32>(p14) / 16384.0f;
-            const keel::f32 end = keel::as<keel::f32>(e14) / 16384.0f;
-            const keel::f32 v = m_normCoords[a];
+            const f32 start = as<f32>(s14) / 16384.0f;
+            const f32 peak = as<f32>(p14) / 16384.0f;
+            const f32 end = as<f32>(e14) / 16384.0f;
+            const f32 v = m_norm_coords[a];
 
             if (peak == 0.0f) continue;
             if (start > peak || peak > end || (start < 0.0f && end > 0.0f)) continue;
@@ -1847,26 +1879,26 @@ keel::f32 FontFace::evaluate_item_variation_store(
                 scalar *= (end - v) / (end - peak);
             }
         }
-        totalDelta += keel::as<keel::f32>(delta) * scalar;
+        totalDelta += as<f32>(delta) * scalar;
     }
     return totalDelta;
 }
 
-keel::f32 FontFace::evaluate_hvar_advance_delta(keel::u32 glyphIndex) const noexcept {
-    if (!m_hasActiveVariation || m_hvarIvsOffset == 0u) return 0.0f;
+f32 FontFace::evaluate_hvar_advance_delta(u32 glyph_index) const noexcept {
+    if (!m_has_active_variation || m_hvar_ivs_offset == 0u) return 0.0f;
 
-    keel::u16 outerIdx = 0u;
-    keel::u16 innerIdx = keel::as<keel::u16>(glyphIndex);
+    u16 outerIdx = 0u;
+    u16 innerIdx = as<u16>(glyph_index);
 
-    if (m_hvarAdvMapOffset != 0u) {
-        const keel::usize mapOff = keel::as<keel::usize>(m_hvarAdvMapOffset);
-        keel::u8 fmt = 0u, entryFmt = 0u;
+    if (m_hvar_adv_map_offset != 0u) {
+        const usize mapOff = as<usize>(m_hvar_adv_map_offset);
+        u8 fmt = 0u, entryFmt = 0u;
         if (!read_u8(mapOff, fmt) || !read_u8(mapOff + 1u, entryFmt)) return 0.0f;
 
-        keel::u32 mapCount = 0u;
-        keel::usize entriesOff = 0u;
+        u32 mapCount = 0u;
+        usize entriesOff = 0u;
         if (fmt == 0u) {
-            keel::u16 mc16 = 0u;
+            u16 mc16 = 0u;
             if (!read_u16(mapOff + 2u, mc16)) return 0.0f;
             mapCount = mc16;
             entriesOff = mapOff + 4u;
@@ -1878,97 +1910,97 @@ keel::f32 FontFace::evaluate_hvar_advance_delta(keel::u32 glyphIndex) const noex
         }
         if (mapCount == 0u) return 0.0f;
 
-        const keel::u32 innerBits = keel::as<keel::u32>(entryFmt & 0x0Fu) + 1u;
-        const keel::u32 entrySize = keel::as<keel::u32>((entryFmt >> 4u) & 0x03u) + 1u;
-        const keel::u32 clampedGid = (glyphIndex < mapCount) ? glyphIndex : (mapCount - 1u);
-        const keel::usize pos = entriesOff + keel::as<keel::usize>(clampedGid) * entrySize;
-        keel::u32 val = 0u;
-        for (keel::u32 b = 0u; b < entrySize; ++b) {
-            keel::u8 byte = 0u;
+        const u32 innerBits = as<u32>(entryFmt & 0x0Fu) + 1u;
+        const u32 entrySize = as<u32>((entryFmt >> 4u) & 0x03u) + 1u;
+        const u32 clampedGid = (glyph_index < mapCount) ? glyph_index : (mapCount - 1u);
+        const usize pos = entriesOff + as<usize>(clampedGid) * entrySize;
+        u32 val = 0u;
+        for (u32 b = 0u; b < entrySize; ++b) {
+            u8 byte = 0u;
             if (!read_u8(pos + b, byte)) return 0.0f;
             val = (val << 8u) | byte;
         }
-        outerIdx = keel::as<keel::u16>(val >> innerBits);
-        innerIdx = keel::as<keel::u16>(val & ((1u << innerBits) - 1u));
+        outerIdx = as<u16>(val >> innerBits);
+        innerIdx = as<u16>(val & ((1u << innerBits) - 1u));
     }
 
-    return evaluate_item_variation_store(m_hvarIvsOffset, outerIdx, innerIdx);
+    return evaluate_item_variation_store(m_hvar_ivs_offset, outerIdx, innerIdx);
 }
 
 void FontFace::apply_gvar_deltas(
-    keel::u32 glyphIndex,
-    const keel::Array<keel::i32>& origX,
-    const keel::Array<keel::i32>& origY,
-    const keel::Array<keel::u16>& endPts,
-    keel::u32 numPts,
+    u32 glyph_index,
+    const Array<i32>& orig_x,
+    const Array<i32>& orig_y,
+    const Array<u16>& end_pts,
+    u32 num_pts,
     RasterScratch& scratch
-) const noexcept {
-    const keel::u32 totalPts = numPts + 4u; // + 4 phantom points
-    scratch.varDeltaX.assign(totalPts, 0.0f);
-    scratch.varDeltaY.assign(totalPts, 0.0f);
+) const {
+    const u32 totalPts = num_pts + 4u; // + 4 phantom points
+    scratch.var_delta_x.assign(totalPts, 0.0f);
+    scratch.var_delta_y.assign(totalPts, 0.0f);
 
-    if (!m_hasActiveVariation || m_gvarOffset == 0u || glyphIndex >= m_gvarGlyphCount) {
+    if (!m_has_active_variation || m_gvar_offset == 0u || glyph_index >= m_gvar_glyph_count) {
         return;
     }
 
-    const keel::usize gvarBase = keel::as<keel::usize>(m_gvarOffset);
-    keel::u32 d0 = 0u, d1 = 0u;
-    if ((m_gvarFlags & 0x0001u) == 0u) {
-        keel::u16 w0 = 0u, w1 = 0u;
-        const keel::usize offPos = gvarBase + 20u + keel::as<keel::usize>(glyphIndex) * 2u;
+    const usize gvarBase = as<usize>(m_gvar_offset);
+    u32 d0 = 0u, d1 = 0u;
+    if ((m_gvar_flags & 0x0001u) == 0u) {
+        u16 w0 = 0u, w1 = 0u;
+        const usize offPos = gvarBase + 20u + as<usize>(glyph_index) * 2u;
         if (!read_u16(offPos, w0) || !read_u16(offPos + 2u, w1)) return;
-        d0 = keel::as<keel::u32>(w0) * 2u;
-        d1 = keel::as<keel::u32>(w1) * 2u;
+        d0 = as<u32>(w0) * 2u;
+        d1 = as<u32>(w1) * 2u;
     } else {
-        const keel::usize offPos = gvarBase + 20u + keel::as<keel::usize>(glyphIndex) * 4u;
+        const usize offPos = gvarBase + 20u + as<usize>(glyph_index) * 4u;
         if (!read_u32(offPos, d0) || !read_u32(offPos + 4u, d1)) return;
     }
     if (d1 <= d0) return;
 
-    const keel::usize gDataStart = gvarBase + m_gvarDataArrayOffset + d0;
-    const keel::usize gDataEnd = gvarBase + m_gvarDataArrayOffset + d1;
-    if (gDataEnd > m_size || gDataStart + 4u > gDataEnd) return;
+    const usize gDataStart = gvarBase + m_gvar_data_array_offset + d0;
+    const usize gDataEnd = gvarBase + m_gvar_data_array_offset + d1;
+    if (gDataEnd > m_data.size() || gDataStart + 4u > gDataEnd) return;
 
-    keel::u16 tupleVarCountWord = 0u, serRel = 0u;
+    u16 tupleVarCountWord = 0u, serRel = 0u;
     if (!read_u16(gDataStart, tupleVarCountWord) || !read_u16(gDataStart + 2u, serRel)) return;
 
-    const keel::u16 tupleCount = tupleVarCountWord & 0x0FFFu;
+    const u16 tupleCount = tupleVarCountWord & 0x0FFFu;
     const bool hasSharedPoints = (tupleVarCountWord & 0x8000u) != 0u;
-    keel::usize hdrCursor = gDataStart + 4u;
-    keel::usize serCursor = gDataStart + serRel;
+    usize hdrCursor = gDataStart + 4u;
+    usize serCursor = gDataStart + serRel;
     if (serCursor > gDataEnd) return;
 
-    auto readPackedPointNumbers = [&](keel::usize& pos, keel::usize limit, keel::Array<keel::u32>& outPts, bool& outAll) -> bool {
+    auto readPackedPointNumbers = [&](usize& pos, usize limit, Array<u32>& outPts, bool& outAll) -> bool {
         outPts.clear();
         outAll = false;
         if (pos >= limit) return false;
-        keel::u8 b0 = 0u;
+        u8 b0 = 0u;
         if (!read_u8(pos++, b0)) return false;
         if (b0 == 0u) {
             outAll = true;
             return true;
         }
-        keel::u32 count = b0;
+        u32 count = b0;
         if ((b0 & 0x80u) != 0u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (pos >= limit || !read_u8(pos++, b1)) return false;
-            count = (keel::as<keel::u32>(b0 & 0x7Fu) << 8u) | b1;
+            count = (as<u32>(b0 & 0x7Fu) << 8u) | b1;
         }
         outPts.reserve(count);
-        keel::u32 curPt = 0u;
+        u32 curPt = 0u;
         while (outPts.size() < count && pos < limit) {
-            keel::u8 ctrl = 0u;
+            u8 ctrl = 0u;
             if (!read_u8(pos++, ctrl)) return false;
             const bool is16 = (ctrl & 0x80u) != 0u;
-            const keel::u32 run = keel::as<keel::u32>(ctrl & 0x7Fu) + 1u;
-            for (keel::u32 r = 0u; r < run && outPts.size() < count; ++r) {
+            const u32 run = as<u32>(ctrl & 0x7Fu) + 1u;
+            for (u32 r = 0u; r < run && outPts.size() < count; ++r) {
                 if (is16) {
-                    keel::u16 d16 = 0u;
+                    u16 d16 = 0u;
                     if (pos + 2u > limit || !read_u16(pos, d16)) return false;
                     pos += 2u;
                     curPt += d16;
                 } else {
-                    keel::u8 d8 = 0u;
+                    u8 d8 = 0u;
                     if (pos >= limit || !read_u8(pos++, d8)) return false;
                     curPt += d8;
                 }
@@ -1978,31 +2010,31 @@ void FontFace::apply_gvar_deltas(
         return true;
     };
 
-    auto readPackedDeltas = [&](keel::usize& pos, keel::usize limit, keel::u32 count, keel::Array<keel::f32>& dst, const keel::Array<keel::u32>& ptIdxs, bool allPts) -> bool {
-        keel::u32 decoded = 0u;
+    auto readPackedDeltas = [&](usize& pos, usize limit, u32 count, Array<f32>& dst, const Array<u32>& ptIdxs, bool allPts) -> bool {
+        u32 decoded = 0u;
         while (decoded < count && pos < limit) {
-            keel::u8 ctrl = 0u;
+            u8 ctrl = 0u;
             if (!read_u8(pos++, ctrl)) return false;
-            const keel::u32 run = keel::as<keel::u32>(ctrl & 0x3Fu) + 1u;
+            const u32 run = as<u32>(ctrl & 0x3Fu) + 1u;
             const bool isZero = (ctrl & 0x80u) != 0u;
             const bool isWord = (ctrl & 0x40u) != 0u;
-            for (keel::u32 r = 0u; r < run && decoded < count; ++r) {
-                keel::i32 val = 0;
+            for (u32 r = 0u; r < run && decoded < count; ++r) {
+                i32 val = 0;
                 if (!isZero) {
                     if (isWord) {
-                        keel::i16 v16 = 0;
+                        i16 v16 = 0;
                         if (pos + 2u > limit || !read_i16(pos, v16)) return false;
                         pos += 2u;
                         val = v16;
                     } else {
-                        keel::u8 v8 = 0u;
+                        u8 v8 = 0u;
                         if (pos >= limit || !read_u8(pos++, v8)) return false;
-                        val = keel::as<keel::i8>(v8);
+                        val = as<i8>(v8);
                     }
                 }
-                const keel::u32 targetIdx = allPts ? decoded : ptIdxs[decoded];
+                const u32 targetIdx = allPts ? decoded : ptIdxs[decoded];
                 if (targetIdx < totalPts) {
-                    dst[targetIdx] = keel::as<keel::f32>(val);
+                    dst[targetIdx] = as<f32>(val);
                 }
                 ++decoded;
             }
@@ -2010,19 +2042,19 @@ void FontFace::apply_gvar_deltas(
         return true;
     };
 
-    keel::Array<keel::u32> sharedPts;
+    scratch.shared_point_indices.clear();
     bool sharedAll = true;
     if (hasSharedPoints) {
-        if (!readPackedPointNumbers(serCursor, gDataEnd, sharedPts, sharedAll)) return;
+        if (!readPackedPointNumbers(serCursor, gDataEnd, scratch.shared_point_indices, sharedAll)) return;
     }
 
-    const keel::usize axisCount = m_normCoords.size();
-    keel::SmallArray<keel::f32, 8> peakTuple;
-    keel::SmallArray<keel::f32, 8> startTuple;
-    keel::SmallArray<keel::f32, 8> endTuple;
+    const usize axisCount = m_norm_coords.size();
+    SmallArray<f32, 8> peakTuple;
+    SmallArray<f32, 8> startTuple;
+    SmallArray<f32, 8> endTuple;
 
-    for (keel::u16 t = 0u; t < tupleCount; ++t) {
-        keel::u16 varDataSize = 0u, tupleIdxWord = 0u;
+    for (u16 t = 0u; t < tupleCount; ++t) {
+        u16 varDataSize = 0u, tupleIdxWord = 0u;
         if (hdrCursor + 4u > gDataEnd || !read_u16(hdrCursor, varDataSize) || !read_u16(hdrCursor + 2u, tupleIdxWord)) {
             break;
         }
@@ -2031,58 +2063,58 @@ void FontFace::apply_gvar_deltas(
         const bool embeddedPeak = (tupleIdxWord & 0x8000u) != 0u;
         const bool hasInterm = (tupleIdxWord & 0x4000u) != 0u;
         const bool privatePts = (tupleIdxWord & 0x2000u) != 0u;
-        const keel::u16 sharedIdx = tupleIdxWord & 0x0FFFu;
+        const u16 sharedIdx = tupleIdxWord & 0x0FFFu;
 
         peakTuple.clear();
         if (embeddedPeak) {
-            for (keel::usize a = 0u; a < axisCount; ++a) {
-                keel::i16 p14 = 0;
+            for (usize a = 0u; a < axisCount; ++a) {
+                i16 p14 = 0;
                 if (!read_i16(hdrCursor, p14)) return;
                 hdrCursor += 2u;
-                peakTuple.push_back(keel::as<keel::f32>(p14) / 16384.0f);
+                peakTuple.push_back(as<f32>(p14) / 16384.0f);
             }
         } else {
-            if (sharedIdx >= m_gvarSharedTupleCount) {
+            if (sharedIdx >= m_gvar_shared_tuple_count) {
                 serCursor += varDataSize;
                 continue;
             }
-            const keel::usize sOff = gvarBase + m_gvarSharedTuplesOffset + keel::as<keel::usize>(sharedIdx) * axisCount * 2u;
-            for (keel::usize a = 0u; a < axisCount; ++a) {
-                keel::i16 p14 = 0;
+            const usize sOff = gvarBase + m_gvar_shared_tuples_offset + as<usize>(sharedIdx) * axisCount * 2u;
+            for (usize a = 0u; a < axisCount; ++a) {
+                i16 p14 = 0;
                 if (!read_i16(sOff + a * 2u, p14)) return;
-                peakTuple.push_back(keel::as<keel::f32>(p14) / 16384.0f);
+                peakTuple.push_back(as<f32>(p14) / 16384.0f);
             }
         }
 
         startTuple.clear();
         endTuple.clear();
         if (hasInterm) {
-            for (keel::usize a = 0u; a < axisCount; ++a) {
-                keel::i16 s14 = 0;
+            for (usize a = 0u; a < axisCount; ++a) {
+                i16 s14 = 0;
                 if (!read_i16(hdrCursor, s14)) return;
                 hdrCursor += 2u;
-                startTuple.push_back(keel::as<keel::f32>(s14) / 16384.0f);
+                startTuple.push_back(as<f32>(s14) / 16384.0f);
             }
-            for (keel::usize a = 0u; a < axisCount; ++a) {
-                keel::i16 e14 = 0;
+            for (usize a = 0u; a < axisCount; ++a) {
+                i16 e14 = 0;
                 if (!read_i16(hdrCursor, e14)) return;
                 hdrCursor += 2u;
-                endTuple.push_back(keel::as<keel::f32>(e14) / 16384.0f);
+                endTuple.push_back(as<f32>(e14) / 16384.0f);
             }
         }
 
-        const keel::usize tupleSerStart = serCursor;
-        const keel::usize tupleSerEnd = keel::min(serCursor + varDataSize, gDataEnd);
+        const usize tupleSerStart = serCursor;
+        const usize tupleSerEnd = min(serCursor + varDataSize, gDataEnd);
         serCursor = tupleSerEnd;
 
         // Compute tuple scalar weight
-        keel::f32 scalar = 1.0f;
-        for (keel::usize a = 0u; a < axisCount; ++a) {
-            const keel::f32 p = peakTuple[a];
-            const keel::f32 v = m_normCoords[a];
+        f32 scalar = 1.0f;
+        for (usize a = 0u; a < axisCount; ++a) {
+            const f32 p = peakTuple[a];
+            const f32 v = m_norm_coords[a];
             if (p == 0.0f) continue;
-            const keel::f32 start = hasInterm ? startTuple[a] : keel::min(0.0f, p);
-            const keel::f32 end = hasInterm ? endTuple[a] : keel::max(0.0f, p);
+            const f32 start = hasInterm ? startTuple[a] : min(0.0f, p);
+            const f32 end = hasInterm ? endTuple[a] : max(0.0f, p);
             if (v == p) continue;
             if (v == 0.0f || v <= start || v >= end) {
                 scalar = 0.0f;
@@ -2096,41 +2128,41 @@ void FontFace::apply_gvar_deltas(
         }
         if (scalar == 0.0f) continue;
 
-        keel::usize pos = tupleSerStart;
+        usize pos = tupleSerStart;
         bool allPts = sharedAll;
-        const keel::Array<keel::u32>* activePts = &sharedPts;
+        const Array<u32>* activePts = &scratch.shared_point_indices;
         if (privatePts) {
-            if (!readPackedPointNumbers(pos, tupleSerEnd, scratch.varPointIndices, allPts)) continue;
-            activePts = &scratch.varPointIndices;
+            if (!readPackedPointNumbers(pos, tupleSerEnd, scratch.var_point_indices, allPts)) continue;
+            activePts = &scratch.var_point_indices;
         }
 
-        const keel::u32 deltaCount = allPts ? totalPts : keel::as<keel::u32>(activePts->size());
-        scratch.tupleDeltaX.assign(totalPts, 0.0f);
-        scratch.tupleDeltaY.assign(totalPts, 0.0f);
+        const u32 deltaCount = allPts ? totalPts : as<u32>(activePts->size());
+        scratch.tuple_delta_x.assign(totalPts, 0.0f);
+        scratch.tuple_delta_y.assign(totalPts, 0.0f);
 
-        if (!readPackedDeltas(pos, tupleSerEnd, deltaCount, scratch.tupleDeltaX, *activePts, allPts)) continue;
-        if (!readPackedDeltas(pos, tupleSerEnd, deltaCount, scratch.tupleDeltaY, *activePts, allPts)) continue;
+        if (!readPackedDeltas(pos, tupleSerEnd, deltaCount, scratch.tuple_delta_x, *activePts, allPts)) continue;
+        if (!readPackedDeltas(pos, tupleSerEnd, deltaCount, scratch.tuple_delta_y, *activePts, allPts)) continue;
 
         // Interpolate untouched contour points (IUP) when a sparse point set was supplied
-        if (!allPts && numPts > 0u) {
-            scratch.varTouched.assign(numPts, 0u);
-            for (keel::usize i = 0u; i < activePts->size(); ++i) {
-                const keel::u32 idx = (*activePts)[i];
-                if (idx < numPts) scratch.varTouched[idx] = 1u;
+        if (!allPts && num_pts > 0u) {
+            scratch.var_touched.assign(num_pts, 0u);
+            for (usize i = 0u; i < activePts->size(); ++i) {
+                const u32 idx = (*activePts)[i];
+                if (idx < num_pts) scratch.var_touched[idx] = 1u;
             }
-            keel::u32 startIdx = 0u;
-            for (keel::usize c = 0u; c < endPts.size(); ++c) {
-                const keel::u32 endIdx = endPts[c];
-                if (endIdx >= numPts || endIdx < startIdx) break;
-                apply_iup_axis(origX, scratch.tupleDeltaX, scratch.varTouched, startIdx, endIdx);
-                apply_iup_axis(origY, scratch.tupleDeltaY, scratch.varTouched, startIdx, endIdx);
+            u32 startIdx = 0u;
+            for (usize c = 0u; c < end_pts.size(); ++c) {
+                const u32 endIdx = end_pts[c];
+                if (endIdx >= num_pts || endIdx < startIdx) break;
+                apply_iup_axis(orig_x, scratch.tuple_delta_x, scratch.var_touched, startIdx, endIdx);
+                apply_iup_axis(orig_y, scratch.tuple_delta_y, scratch.var_touched, startIdx, endIdx);
                 startIdx = endIdx + 1u;
             }
         }
 
-        for (keel::u32 i = 0u; i < totalPts; ++i) {
-            scratch.varDeltaX[i] += scratch.tupleDeltaX[i] * scalar;
-            scratch.varDeltaY[i] += scratch.tupleDeltaY[i] * scalar;
+        for (u32 i = 0u; i < totalPts; ++i) {
+            scratch.var_delta_x[i] += scratch.tuple_delta_x[i] * scalar;
+            scratch.var_delta_y[i] += scratch.tuple_delta_y[i] * scalar;
         }
     }
 }
@@ -2139,281 +2171,288 @@ void FontFace::apply_gvar_deltas(
 // Unrasterized Metrics & Kerning
 // ==============================================================================
 
-keel::u16 FontFace::advance_width_units(keel::u32 glyphIndex) const noexcept {
-    if (!m_valid || m_hmtxOffset == 0u || m_numHMetrics == 0u) {
-        return m_unitsPerEm / 2u;
+u16 FontFace::advance_width_units(u32 glyph_index) const noexcept {
+    if (!m_valid || m_hmtx_offset == 0u || m_num_h_metrics == 0u) {
+        return m_units_per_em / 2u;
     }
-    const keel::u32 clamped = (glyphIndex < m_numHMetrics) ? glyphIndex : (keel::as<keel::u32>(m_numHMetrics) - 1u);
-    keel::u16 adv = 0u;
-    if (!read_u16(keel::as<keel::usize>(m_hmtxOffset) + keel::as<keel::usize>(clamped) * 4u, adv)) {
-        return m_unitsPerEm / 2u;
+    const u32 clamped =
+        (glyph_index < m_num_h_metrics) ? glyph_index : (as<u32>(m_num_h_metrics) - 1u);
+    u16 adv = 0u;
+    if (!read_u16(as<usize>(m_hmtx_offset) + as<usize>(clamped) * 4u, adv)) {
+        return m_units_per_em / 2u;
     }
-    if (m_hasActiveVariation && m_hvarIvsOffset != 0u) {
-        const keel::i32 adj = keel::as<keel::i32>(adv) + keel::round_i32(evaluate_hvar_advance_delta(glyphIndex));
-        return keel::as<keel::u16>(keel::clamp(adj, 0, 65535));
+    if (m_has_active_variation && m_hvar_ivs_offset != 0u) {
+        const i32 adj = as<i32>(adv) + round_i32(evaluate_hvar_advance_delta(glyph_index));
+        return as<u16>(clamp(adj, 0, 65535));
     }
     return adv;
 }
 
-keel::i16 FontFace::left_side_bearing_units(keel::u32 glyphIndex) const noexcept {
-    if (!m_valid || m_hmtxOffset == 0u || m_numHMetrics == 0u) {
+i16 FontFace::left_side_bearing_units(u32 glyph_index) const noexcept {
+    if (!m_valid || m_hmtx_offset == 0u || m_num_h_metrics == 0u) {
         return 0;
     }
-    keel::i16 lsb = 0;
-    if (glyphIndex < m_numHMetrics) {
-        (void)read_i16(keel::as<keel::usize>(m_hmtxOffset) + keel::as<keel::usize>(glyphIndex) * 4u + 2u, lsb);
+    i16 lsb = 0;
+    if (glyph_index < m_num_h_metrics) {
+        (void)read_i16(as<usize>(m_hmtx_offset) + as<usize>(glyph_index) * 4u + 2u, lsb);
     } else {
-        const keel::usize tailOff = keel::as<keel::usize>(m_hmtxOffset) +
-                                    keel::as<keel::usize>(m_numHMetrics) * 4u +
-                                    keel::as<keel::usize>(glyphIndex - m_numHMetrics) * 2u;
-        (void)read_i16(tailOff, lsb);
+        const usize tail_off = as<usize>(m_hmtx_offset) + as<usize>(m_num_h_metrics) * 4u +
+                               as<usize>(glyph_index - m_num_h_metrics) * 2u;
+        (void)read_i16(tail_off, lsb);
     }
     return lsb;
 }
 
-keel::f32 FontFace::advance_width_px(
-    keel::u32 glyphIndex,
-    keel::f32 fontSizePx,
-    Hinting hinting,
-    bool syntheticBold
-) const noexcept {
-    if (!m_valid || fontSizePx <= 0.0f || m_unitsPerEm == 0u) {
+f32 FontFace::advance_width_px(u32 glyph_index, f32 font_size_px, Hinting hinting,
+                               bool synthetic_bold) const noexcept {
+    if (!m_valid || !(font_size_px > 0.0f) || m_units_per_em == 0u) {
         return 0.0f;
     }
-    const keel::f32 scale = fontSizePx / keel::as<keel::f32>(m_unitsPerEm);
-    keel::f32 advPx = keel::as<keel::f32>(advance_width_units(glyphIndex)) * scale;
+    const f32 scale = font_size_px / as<f32>(m_units_per_em);
+    f32 adv_px = as<f32>(advance_width_units(glyph_index)) * scale;
     if (hinting == Hinting::Normal) {
-        advPx = keel::round(advPx);
+        adv_px = round(adv_px);
     }
-    if (syntheticBold) {
-        if (!m_isCff) {
-            advPx += fontSizePx * 0.042f;
+    if (synthetic_bold) {
+        if (!m_is_cff) {
+            adv_px += font_size_px * 0.042f;
         } else {
-            const keel::f32 boldRadiusPx = keel::clamp(fontSizePx / 22.0f, 0.45f, 2.2f);
-            advPx += boldRadiusPx * 0.85f;
+            const f32 bold_radius_px = clamp(font_size_px / 22.0f, 0.45f, 2.2f);
+            adv_px += bold_radius_px * 0.85f;
         }
     }
-    return advPx;
+    return adv_px;
 }
 
-keel::f32 FontFace::kerning_px(
-    keel::u32 leftGlyph,
-    keel::u32 rightGlyph,
-    keel::f32 fontSizePx,
-    Hinting hinting
-) const noexcept {
-    if (!m_valid || fontSizePx <= 0.0f || m_unitsPerEm == 0u) {
+f32 FontFace::kerning_px(u32 left_glyph, u32 right_glyph, f32 font_size_px,
+                         Hinting hinting) const noexcept {
+    if (!m_valid || !(font_size_px > 0.0f) || m_units_per_em == 0u) {
         return 0.0f;
     }
-    const keel::i32 units = kerning_units(leftGlyph, rightGlyph);
+    const i32 units = kerning_units(left_glyph, right_glyph);
     if (units == 0) return 0.0f;
-    const keel::f32 px = keel::as<keel::f32>(units) * (fontSizePx / keel::as<keel::f32>(m_unitsPerEm));
-    return (hinting == Hinting::Normal) ? keel::round(px) : px;
+    const f32 px = as<f32>(units) * (font_size_px / as<f32>(m_units_per_em));
+    return (hinting == Hinting::Normal) ? round(px) : px;
 }
 
-bool FontFace::glyph_metrics(
-    keel::u32 glyphIndex,
-    keel::f32 fontSizePx,
-    Hinting hinting,
-    GlyphMetrics& out
-) const {
-    out = GlyphMetrics{};
-    if (!m_valid || fontSizePx <= 0.0f || m_unitsPerEm == 0u) {
-        return false;
+Result<GlyphMetrics> FontFace::glyph_metrics(u32 glyph_index, f32 font_size_px, Hinting hinting,
+                                             RasterScratch* scratch) const {
+    if (!m_valid || !(font_size_px > 0.0f) || m_units_per_em == 0u ||
+        glyph_index >= m_num_glyphs) {
+        return Error{ErrorCode::InvalidArgument};
     }
-    const keel::f32 scale = fontSizePx / keel::as<keel::f32>(m_unitsPerEm);
-    out.advancePx = advance_width_px(glyphIndex, fontSizePx, hinting, false);
-    out.lsbPx = keel::as<keel::f32>(left_side_bearing_units(glyphIndex)) * scale;
 
-    if (!m_isCff && !m_hasActiveVariation) {
-        keel::u32 gOff = 0u, gLen = 0u;
-        if (get_glyph_byte_range(glyphIndex, gOff, gLen) && gLen >= 10u) {
-            keel::i16 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
-            if (read_i16(keel::as<keel::usize>(gOff) + 2u, x0) &&
-                read_i16(keel::as<keel::usize>(gOff) + 4u, y0) &&
-                read_i16(keel::as<keel::usize>(gOff) + 6u, x1) &&
-                read_i16(keel::as<keel::usize>(gOff) + 8u, y1)) {
-                const Transform2D xf = make_transform(fontSizePx, RasterOptions{.hinting = hinting});
-                out.minX = keel::as<keel::f32>(x0) * scale;
-                out.maxX = keel::as<keel::f32>(x1) * scale;
-                out.minY = -xf.transform_y_up(keel::as<keel::f32>(y1));
-                out.maxY = -xf.transform_y_up(keel::as<keel::f32>(y0));
-                out.empty = (out.maxX <= out.minX || out.maxY <= out.minY);
-                return true;
+    GlyphMetrics out{};
+    const f32 scale = font_size_px / as<f32>(m_units_per_em);
+    out.advance_px = advance_width_px(glyph_index, font_size_px, hinting, false);
+    out.lsb_px = as<f32>(left_side_bearing_units(glyph_index)) * scale;
+
+    if (!m_is_cff && !m_has_active_variation) {
+        u32 g_off = 0u, g_len = 0u;
+        if (!get_glyph_byte_range(glyph_index, g_off, g_len)) {
+            return Error{ErrorCode::InvalidData};
+        }
+        if (g_len >= 10u) {
+            i16 x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+            if (!read_i16(as<usize>(g_off) + 2u, x0) || !read_i16(as<usize>(g_off) + 4u, y0) ||
+                !read_i16(as<usize>(g_off) + 6u, x1) || !read_i16(as<usize>(g_off) + 8u, y1)) {
+                return Error{ErrorCode::InvalidData};
             }
+            const Transform2D xf = make_transform(font_size_px, RasterOptions{.hinting = hinting});
+            out.min_x = as<f32>(x0) * scale;
+            out.max_x = as<f32>(x1) * scale;
+            out.min_y = -xf.transform_y_up(as<f32>(y1));
+            out.max_y = -xf.transform_y_up(as<f32>(y0));
+            out.empty = (out.max_x <= out.min_x || out.max_y <= out.min_y);
+            return out;
         }
         out.empty = true;
-        return true;
+        return out;
     }
 
     // Variable TTF or CFF: compute exact bbox from outline segments
-    RasterScratch localScratch;
+    RasterScratch local_scratch(m_alloc);
+    RasterScratch& sc = scratch ? *scratch : local_scratch;
+    sc.segments.clear();
+
     OutlineBuilder ob{};
-    ob.segments = &localScratch.segments;
-    const Transform2D xf = make_transform(fontSizePx, RasterOptions{.hinting = hinting});
-    const bool ok = m_isCff
-        ? extract_cff_glyph_outline(glyphIndex, xf, 0.5f, ob)
-        : extract_ttf_glyph_outline(glyphIndex, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, xf, 0.5f, 0u, ob, localScratch);
-    if (!ok || localScratch.segments.empty()) {
+    ob.segments = &sc.segments;
+    const Transform2D xf = make_transform(font_size_px, RasterOptions{.hinting = hinting});
+    const bool ok =
+        m_is_cff ? extract_cff_glyph_outline(glyph_index, xf, 0.5f, ob)
+                 : extract_ttf_glyph_outline(glyph_index, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, xf,
+                                             0.5f, 0u, ob, sc);
+    if (!ok) {
+        return Error{ErrorCode::InvalidData};
+    }
+    if (sc.segments.empty()) {
         out.empty = true;
-        return true;
+        return out;
     }
-    keel::f32 minX = 1.0e9f, maxX = -1.0e9f, minY = 1.0e9f, maxY = -1.0e9f;
-    for (keel::usize i = 0u; i < localScratch.segments.size(); ++i) {
-        const auto& s = localScratch.segments[i];
-        minX = keel::min(minX, keel::min(s.x0, s.x1));
-        maxX = keel::max(maxX, keel::max(s.x0, s.x1));
-        minY = keel::min(minY, keel::min(s.y0, s.y1));
-        maxY = keel::max(maxY, keel::max(s.y0, s.y1));
+    f32 min_x = 1.0e9f, max_x = -1.0e9f, min_y = 1.0e9f, max_y = -1.0e9f;
+    for (usize i = 0u; i < sc.segments.size(); ++i) {
+        const auto& s = sc.segments[i];
+        min_x = min(min_x, min(s.x0, s.x1));
+        max_x = max(max_x, max(s.x0, s.x1));
+        min_y = min(min_y, min(s.y0, s.y1));
+        max_y = max(max_y, max(s.y0, s.y1));
     }
-    out.minX = minX;
-    out.maxX = maxX;
-    out.minY = minY;
-    out.maxY = maxY;
-    out.empty = (maxX <= minX || maxY <= minY);
-    return true;
+    out.min_x = min_x;
+    out.max_x = max_x;
+    out.min_y = min_y;
+    out.max_y = max_y;
+    out.empty = (max_x <= min_x || max_y <= min_y);
+    return out;
 }
 
 // ==============================================================================
 // Kerning: Legacy `kern` (Format 0) + OpenType `GPOS` PairPos (Format 1 & 2)
 // ==============================================================================
 
-bool FontFace::parse_gpos(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_gpos(u32 offset, u32 length) {
     if (length < 10u) return false;
-    keel::u16 featOff = 0u, lookupListOff = 0u;
-    if (!read_u16(keel::as<keel::usize>(offset) + 6u, featOff) ||
-        !read_u16(keel::as<keel::usize>(offset) + 8u, lookupListOff)) {
+    u16 feat_off = 0u, lookup_list_off = 0u;
+    if (!read_u16(as<usize>(offset) + 6u, feat_off) ||
+        !read_u16(as<usize>(offset) + 8u, lookup_list_off)) {
         return false;
     }
 
-    const keel::usize featBase = keel::as<keel::usize>(offset) + featOff;
-    const keel::usize lookupBase = keel::as<keel::usize>(offset) + lookupListOff;
+    const usize feat_base = as<usize>(offset) + feat_off;
+    const usize lookup_base = as<usize>(offset) + lookup_list_off;
 
-    keel::u16 featCount = 0u, totalLookups = 0u;
-    if (!read_u16(featBase, featCount) || !read_u16(lookupBase, totalLookups) || totalLookups == 0u) {
+    u16 feat_count = 0u, total_lookups = 0u;
+    if (!read_u16(feat_base, feat_count) || !read_u16(lookup_base, total_lookups) ||
+        total_lookups == 0u) {
         return false;
     }
 
-    keel::Array<keel::u16> kernLookupIndices;
-    for (keel::u16 f = 0u; f < featCount; ++f) {
-        const keel::usize recOff = featBase + 2u + keel::as<keel::usize>(f) * 6u;
-        keel::u32 tag = 0u;
-        keel::u16 fRel = 0u;
-        if (!read_u32(recOff, tag) || !read_u16(recOff + 4u, fRel)) break;
+    Array<u16> kern_lookup_indices(m_alloc);
+    for (u16 f = 0u; f < feat_count; ++f) {
+        const usize rec_off = feat_base + 2u + as<usize>(f) * 6u;
+        u32 tag = 0u;
+        u16 f_rel = 0u;
+        if (!read_u32(rec_off, tag) || !read_u16(rec_off + 4u, f_rel)) break;
         if (tag != make_tag('k', 'e', 'r', 'n')) continue;
 
-        const keel::usize fTbl = featBase + fRel;
-        keel::u16 lCount = 0u;
-        if (!read_u16(fTbl + 2u, lCount)) continue;
-        for (keel::u16 i = 0u; i < lCount; ++i) {
-            keel::u16 lIdx = 0u;
-            if (!read_u16(fTbl + 4u + keel::as<keel::usize>(i) * 2u, lIdx) || lIdx >= totalLookups) continue;
+        const usize f_tbl = feat_base + f_rel;
+        u16 l_count = 0u;
+        if (!read_u16(f_tbl + 2u, l_count)) continue;
+        for (u16 i = 0u; i < l_count; ++i) {
+            u16 l_idx = 0u;
+            if (!read_u16(f_tbl + 4u + as<usize>(i) * 2u, l_idx) || l_idx >= total_lookups) {
+                continue;
+            }
             bool exists = false;
-            for (keel::usize j = 0u; j < kernLookupIndices.size(); ++j) {
-                if (kernLookupIndices[j] == lIdx) {
+            for (usize j = 0u; j < kern_lookup_indices.size(); ++j) {
+                if (kern_lookup_indices[j] == l_idx) {
                     exists = true;
                     break;
                 }
             }
             if (!exists) {
-                kernLookupIndices.push_back(lIdx);
+                kern_lookup_indices.push_back(l_idx);
             }
         }
     }
 
-    for (keel::usize i = 0u; i < kernLookupIndices.size(); ++i) {
-        keel::u16 lRel = 0u;
-        if (!read_u16(lookupBase + 2u + keel::as<keel::usize>(kernLookupIndices[i]) * 2u, lRel)) continue;
-        const keel::usize lTbl = lookupBase + lRel;
-        keel::u16 lType = 0u, subCount = 0u;
-        if (!read_u16(lTbl, lType) || !read_u16(lTbl + 4u, subCount)) continue;
+    for (usize i = 0u; i < kern_lookup_indices.size(); ++i) {
+        u16 l_rel = 0u;
+        if (!read_u16(lookup_base + 2u + as<usize>(kern_lookup_indices[i]) * 2u, l_rel)) continue;
+        const usize l_tbl = lookup_base + l_rel;
+        u16 l_type = 0u, sub_count = 0u;
+        if (!read_u16(l_tbl, l_type) || !read_u16(l_tbl + 4u, sub_count)) continue;
 
-        for (keel::u16 s = 0u; s < subCount; ++s) {
-            keel::u16 sRel = 0u;
-            if (!read_u16(lTbl + 6u + keel::as<keel::usize>(s) * 2u, sRel)) continue;
-            keel::usize subAbs = lTbl + sRel;
-            keel::u16 effType = lType;
+        for (u16 s = 0u; s < sub_count; ++s) {
+            u16 s_rel = 0u;
+            if (!read_u16(l_tbl + 6u + as<usize>(s) * 2u, s_rel)) continue;
+            usize sub_abs = l_tbl + s_rel;
+            u16 eff_type = l_type;
 
-            if (effType == 9u) {
-                keel::u16 extFmt = 0u, extType = 0u;
-                keel::u32 extOff = 0u;
-                if (!read_u16(subAbs, extFmt) || extFmt != 1u ||
-                    !read_u16(subAbs + 2u, extType) ||
-                    !read_u32(subAbs + 4u, extOff)) {
+            if (eff_type == 9u) {
+                u16 ext_fmt = 0u, ext_type = 0u;
+                u32 ext_off = 0u;
+                if (!read_u16(sub_abs, ext_fmt) || ext_fmt != 1u ||
+                    !read_u16(sub_abs + 2u, ext_type) || !read_u32(sub_abs + 4u, ext_off)) {
                     continue;
                 }
-                effType = extType;
-                subAbs += extOff;
+                eff_type = ext_type;
+                sub_abs += ext_off;
             }
 
-            if (effType == 2u && subAbs < m_size) {
-                m_gposKernLookups.push_back(keel::as<keel::u32>(subAbs));
+            if (eff_type == 2u && sub_abs < m_data.size()) {
+                m_gpos_kern_lookups.push_back(as<u32>(sub_abs));
             }
         }
     }
 
-    return !m_gposKernLookups.empty();
+    return !m_gpos_kern_lookups.empty();
 }
 
-keel::i32 FontFace::lookup_coverage_index(keel::u32 covOff, keel::u32 glyphId) const noexcept {
-    const keel::usize base = keel::as<keel::usize>(covOff);
-    keel::u16 fmt = 0u, count = 0u;
+i32 FontFace::lookup_coverage_index(u32 cov_off, u32 glyph_id) const noexcept {
+    const usize base = as<usize>(cov_off);
+    u16 fmt = 0u, count = 0u;
     if (!read_u16(base, fmt) || !read_u16(base + 2u, count) || count == 0u) return -1;
 
     if (fmt == 1u) {
-        keel::u32 lo = 0u, hi = count;
+        u32 lo = 0u, hi = count;
         while (lo < hi) {
-            const keel::u32 mid = lo + ((hi - lo) >> 1u);
-            keel::u16 g = 0u;
-            if (!read_u16(base + 4u + keel::as<keel::usize>(mid) * 2u, g)) return -1;
-            if (glyphId < g) hi = mid;
-            else if (glyphId > g) lo = mid + 1u;
-            else return keel::as<keel::i32>(mid);
+            const u32 mid = lo + ((hi - lo) >> 1u);
+            u16 g = 0u;
+            if (!read_u16(base + 4u + as<usize>(mid) * 2u, g)) return -1;
+            if (glyph_id < g) hi = mid;
+            else if (glyph_id > g) lo = mid + 1u;
+            else return as<i32>(mid);
         }
         return -1;
     }
 
     if (fmt == 2u) {
-        keel::u32 lo = 0u, hi = count;
+        u32 lo = 0u, hi = count;
         while (lo < hi) {
-            const keel::u32 mid = lo + ((hi - lo) >> 1u);
-            const keel::usize rOff = base + 4u + keel::as<keel::usize>(mid) * 6u;
-            keel::u16 startG = 0u, endG = 0u, startCov = 0u;
-            if (!read_u16(rOff, startG) || !read_u16(rOff + 2u, endG) || !read_u16(rOff + 4u, startCov)) return -1;
-            if (glyphId < startG) hi = mid;
-            else if (glyphId > endG) lo = mid + 1u;
-            else return keel::as<keel::i32>(startCov) + keel::as<keel::i32>(glyphId - startG);
+            const u32 mid = lo + ((hi - lo) >> 1u);
+            const usize r_off = base + 4u + as<usize>(mid) * 6u;
+            u16 start_g = 0u, end_g = 0u, start_cov = 0u;
+            if (!read_u16(r_off, start_g) || !read_u16(r_off + 2u, end_g) ||
+                !read_u16(r_off + 4u, start_cov)) {
+                return -1;
+            }
+            if (glyph_id < start_g) hi = mid;
+            else if (glyph_id > end_g) lo = mid + 1u;
+            else return as<i32>(start_cov) + as<i32>(glyph_id - start_g);
         }
     }
 
     return -1;
 }
 
-keel::u16 FontFace::lookup_class_def(keel::u32 classDefOff, keel::u32 glyphId) const noexcept {
-    const keel::usize base = keel::as<keel::usize>(classDefOff);
-    keel::u16 fmt = 0u;
+u16 FontFace::lookup_class_def(u32 class_def_off, u32 glyph_id) const noexcept {
+    const usize base = as<usize>(class_def_off);
+    u16 fmt = 0u;
     if (!read_u16(base, fmt)) return 0u;
 
     if (fmt == 1u) {
-        keel::u16 startG = 0u, count = 0u;
-        if (!read_u16(base + 2u, startG) || !read_u16(base + 4u, count)) return 0u;
-        if (glyphId < startG || glyphId >= keel::as<keel::u32>(startG) + keel::as<keel::u32>(count)) return 0u;
-        keel::u16 cls = 0u;
-        (void)read_u16(base + 6u + keel::as<keel::usize>(glyphId - startG) * 2u, cls);
+        u16 start_g = 0u, count = 0u;
+        if (!read_u16(base + 2u, start_g) || !read_u16(base + 4u, count)) return 0u;
+        if (glyph_id < start_g || glyph_id >= as<u32>(start_g) + as<u32>(count)) return 0u;
+        u16 cls = 0u;
+        (void)read_u16(base + 6u + as<usize>(glyph_id - start_g) * 2u, cls);
         return cls;
     }
 
     if (fmt == 2u) {
-        keel::u16 count = 0u;
+        u16 count = 0u;
         if (!read_u16(base + 2u, count) || count == 0u) return 0u;
-        keel::u32 lo = 0u, hi = count;
+        u32 lo = 0u, hi = count;
         while (lo < hi) {
-            const keel::u32 mid = lo + ((hi - lo) >> 1u);
-            const keel::usize rOff = base + 4u + keel::as<keel::usize>(mid) * 6u;
-            keel::u16 startG = 0u, endG = 0u, cls = 0u;
-            if (!read_u16(rOff, startG) || !read_u16(rOff + 2u, endG) || !read_u16(rOff + 4u, cls)) return 0u;
-            if (glyphId < startG) hi = mid;
-            else if (glyphId > endG) lo = mid + 1u;
+            const u32 mid = lo + ((hi - lo) >> 1u);
+            const usize r_off = base + 4u + as<usize>(mid) * 6u;
+            u16 start_g = 0u, end_g = 0u, cls = 0u;
+            if (!read_u16(r_off, start_g) || !read_u16(r_off + 2u, end_g) ||
+                !read_u16(r_off + 4u, cls)) {
+                return 0u;
+            }
+            if (glyph_id < start_g) hi = mid;
+            else if (glyph_id > end_g) lo = mid + 1u;
             else return cls;
         }
     }
@@ -2421,49 +2460,46 @@ keel::u16 FontFace::lookup_class_def(keel::u32 classDefOff, keel::u32 glyphId) c
     return 0u;
 }
 
-keel::i32 FontFace::lookup_gpos_kern_subtable(
-    keel::u32 subtableOff,
-    keel::u32 leftGlyph,
-    keel::u32 rightGlyph
-) const noexcept {
-    const keel::usize base = keel::as<keel::usize>(subtableOff);
-    keel::u16 fmt = 0u, covRel = 0u, vf1 = 0u, vf2 = 0u;
-    if (!read_u16(base, fmt) || !read_u16(base + 2u, covRel) ||
-        !read_u16(base + 4u, vf1) || !read_u16(base + 6u, vf2)) {
+i32 FontFace::lookup_gpos_kern_subtable(u32 subtable_off, u32 left_glyph,
+                                        u32 right_glyph) const noexcept {
+    const usize base = as<usize>(subtable_off);
+    u16 fmt = 0u, cov_rel = 0u, vf1 = 0u, vf2 = 0u;
+    if (!read_u16(base, fmt) || !read_u16(base + 2u, cov_rel) || !read_u16(base + 4u, vf1) ||
+        !read_u16(base + 6u, vf2)) {
         return 0;
     }
     if ((vf1 & 0x0004u) == 0u) {
         return 0;
     }
 
-    const keel::i32 covIdx = lookup_coverage_index(keel::as<keel::u32>(base + covRel), leftGlyph);
-    if (covIdx < 0) return 0;
+    const i32 cov_idx = lookup_coverage_index(as<u32>(base + cov_rel), left_glyph);
+    if (cov_idx < 0) return 0;
 
-    const keel::usize vr1Size = keel::as<keel::usize>(popcount8(vf1)) * 2u;
-    const keel::usize vr2Size = keel::as<keel::usize>(popcount8(vf2)) * 2u;
-    const keel::usize xAdvRel = keel::as<keel::usize>(popcount8(vf1 & 0x0003u)) * 2u;
+    const usize vr1_size = as<usize>(popcount8(vf1)) * 2u;
+    const usize vr2_size = as<usize>(popcount8(vf2)) * 2u;
+    const usize x_adv_rel = as<usize>(popcount8(vf1 & 0x0003u)) * 2u;
 
     if (fmt == 1u) {
-        keel::u16 pairSetCount = 0u;
-        if (!read_u16(base + 8u, pairSetCount) || keel::as<keel::u32>(covIdx) >= pairSetCount) return 0;
-        keel::u16 psRel = 0u;
-        if (!read_u16(base + 10u + keel::as<keel::usize>(covIdx) * 2u, psRel)) return 0;
-        const keel::usize psBase = base + psRel;
-        keel::u16 pvCount = 0u;
-        if (!read_u16(psBase, pvCount) || pvCount == 0u) return 0;
+        u16 pair_set_count = 0u;
+        if (!read_u16(base + 8u, pair_set_count) || as<u32>(cov_idx) >= pair_set_count) return 0;
+        u16 ps_rel = 0u;
+        if (!read_u16(base + 10u + as<usize>(cov_idx) * 2u, ps_rel)) return 0;
+        const usize ps_base = base + ps_rel;
+        u16 pv_count = 0u;
+        if (!read_u16(ps_base, pv_count) || pv_count == 0u) return 0;
 
-        const keel::usize recSize = 2u + vr1Size + vr2Size;
-        keel::u32 lo = 0u, hi = pvCount;
+        const usize rec_size = 2u + vr1_size + vr2_size;
+        u32 lo = 0u, hi = pv_count;
         while (lo < hi) {
-            const keel::u32 mid = lo + ((hi - lo) >> 1u);
-            const keel::usize recOff = psBase + 2u + keel::as<keel::usize>(mid) * recSize;
-            keel::u16 secondG = 0u;
-            if (!read_u16(recOff, secondG)) return 0;
-            if (rightGlyph < secondG) hi = mid;
-            else if (rightGlyph > secondG) lo = mid + 1u;
+            const u32 mid = lo + ((hi - lo) >> 1u);
+            const usize rec_off = ps_base + 2u + as<usize>(mid) * rec_size;
+            u16 second_g = 0u;
+            if (!read_u16(rec_off, second_g)) return 0;
+            if (right_glyph < second_g) hi = mid;
+            else if (right_glyph > second_g) lo = mid + 1u;
             else {
-                keel::i16 xAdv = 0;
-                if (read_i16(recOff + 2u + xAdvRel, xAdv)) return xAdv;
+                i16 x_adv = 0;
+                if (read_i16(rec_off + 2u + x_adv_rel, x_adv)) return x_adv;
                 return 0;
             }
         }
@@ -2471,68 +2507,71 @@ keel::i32 FontFace::lookup_gpos_kern_subtable(
     }
 
     if (fmt == 2u) {
-        keel::u16 cd1Rel = 0u, cd2Rel = 0u, c1Count = 0u, c2Count = 0u;
-        if (!read_u16(base + 8u, cd1Rel) || !read_u16(base + 10u, cd2Rel) ||
-            !read_u16(base + 12u, c1Count) || !read_u16(base + 14u, c2Count)) {
+        u16 cd1_rel = 0u, cd2_rel = 0u, c1_count = 0u, c2_count = 0u;
+        if (!read_u16(base + 8u, cd1_rel) || !read_u16(base + 10u, cd2_rel) ||
+            !read_u16(base + 12u, c1_count) || !read_u16(base + 14u, c2_count)) {
             return 0;
         }
-        const keel::u16 c1 = lookup_class_def(keel::as<keel::u32>(base + cd1Rel), leftGlyph);
-        const keel::u16 c2 = lookup_class_def(keel::as<keel::u32>(base + cd2Rel), rightGlyph);
-        if (c1 >= c1Count || c2 >= c2Count) return 0;
+        const u16 c1 = lookup_class_def(as<u32>(base + cd1_rel), left_glyph);
+        const u16 c2 = lookup_class_def(as<u32>(base + cd2_rel), right_glyph);
+        if (c1 >= c1_count || c2 >= c2_count) return 0;
 
-        const keel::usize cellSize = vr1Size + vr2Size;
-        const keel::usize cellOff = base + 16u + (keel::as<keel::usize>(c1) * keel::as<keel::usize>(c2Count) + keel::as<keel::usize>(c2)) * cellSize;
-        keel::i16 xAdv = 0;
-        if (read_i16(cellOff + xAdvRel, xAdv)) {
-            return xAdv;
+        const usize cell_size = vr1_size + vr2_size;
+        const usize cell_off =
+            base + 16u + (as<usize>(c1) * as<usize>(c2_count) + as<usize>(c2)) * cell_size;
+        i16 x_adv = 0;
+        if (read_i16(cell_off + x_adv_rel, x_adv)) {
+            return x_adv;
         }
     }
 
     return 0;
 }
 
-keel::i32 FontFace::kerning_units(keel::u32 leftGlyph, keel::u32 rightGlyph) const noexcept {
-    if (!m_valid || leftGlyph == 0u || rightGlyph == 0u) {
+i32 FontFace::kerning_units(u32 left_glyph, u32 right_glyph) const noexcept {
+    if (!m_valid || left_glyph == 0u || right_glyph == 0u) {
         return 0;
     }
 
-    for (keel::usize i = 0u; i < m_gposKernLookups.size(); ++i) {
-        const keel::i32 adj = lookup_gpos_kern_subtable(m_gposKernLookups[i], leftGlyph, rightGlyph);
+    for (usize i = 0u; i < m_gpos_kern_lookups.size(); ++i) {
+        const i32 adj = lookup_gpos_kern_subtable(m_gpos_kern_lookups[i], left_glyph, right_glyph);
         if (adj != 0) {
             return adj;
         }
     }
 
-    if (m_kernOffset != 0u && m_kernLength >= 4u) {
-        const keel::usize base = keel::as<keel::usize>(m_kernOffset);
-        keel::u16 version = 0u, nTables = 0u;
-        if (!read_u16(base, version) || !read_u16(base + 2u, nTables)) return 0;
+    if (m_kern_offset != 0u && m_kern_length >= 4u) {
+        const usize base = as<usize>(m_kern_offset);
+        u16 version = 0u, n_tables = 0u;
+        if (!read_u16(base, version) || !read_u16(base + 2u, n_tables)) return 0;
         if (version != 0u) return 0;
 
-        keel::usize subOff = base + 4u;
-        const keel::usize kernEnd = base + keel::as<keel::usize>(m_kernLength);
-        const keel::u32 needle = (leftGlyph << 16u) | (rightGlyph & 0xFFFFu);
+        usize sub_off = base + 4u;
+        const usize kern_end = base + as<usize>(m_kern_length);
+        const u32 needle = (left_glyph << 16u) | (right_glyph & 0xFFFFu);
 
-        for (keel::u16 t = 0u; t < nTables && subOff + 6u <= kernEnd; ++t) {
-            keel::u16 subLen = 0u, cov = 0u;
-            if (!read_u16(subOff + 2u, subLen) || !read_u16(subOff + 4u, cov) || subLen < 6u) break;
-            const keel::u16 fmt = keel::as<keel::u16>(cov >> 8u);
+        for (u16 t = 0u; t < n_tables && sub_off + 6u <= kern_end; ++t) {
+            u16 sub_len = 0u, cov = 0u;
+            if (!read_u16(sub_off + 2u, sub_len) || !read_u16(sub_off + 4u, cov) || sub_len < 6u) {
+                break;
+            }
+            const u16 fmt = as<u16>(cov >> 8u);
             const bool horizontal = (cov & 1u) != 0u;
-            const bool crossStream = (cov & 4u) != 0u;
-            if (fmt == 0u && horizontal && !crossStream && subOff + 14u <= kernEnd) {
-                keel::u16 nPairs = 0u;
-                if (read_u16(subOff + 6u, nPairs) && nPairs > 0u) {
-                    const keel::usize pairsStart = subOff + 14u;
-                    keel::u32 lo = 0u, hi = nPairs;
+            const bool cross_stream = (cov & 4u) != 0u;
+            if (fmt == 0u && horizontal && !cross_stream && sub_off + 14u <= kern_end) {
+                u16 n_pairs = 0u;
+                if (read_u16(sub_off + 6u, n_pairs) && n_pairs > 0u) {
+                    const usize pairs_start = sub_off + 14u;
+                    u32 lo = 0u, hi = n_pairs;
                     while (lo < hi) {
-                        const keel::u32 mid = lo + ((hi - lo) >> 1u);
-                        keel::u32 key = 0u;
-                        if (!read_u32(pairsStart + keel::as<keel::usize>(mid) * 6u, key)) break;
+                        const u32 mid = lo + ((hi - lo) >> 1u);
+                        u32 key = 0u;
+                        if (!read_u32(pairs_start + as<usize>(mid) * 6u, key)) break;
                         if (needle < key) hi = mid;
                         else if (needle > key) lo = mid + 1u;
                         else {
-                            keel::i16 val = 0;
-                            if (read_i16(pairsStart + keel::as<keel::usize>(mid) * 6u + 4u, val)) {
+                            i16 val = 0;
+                            if (read_i16(pairs_start + as<usize>(mid) * 6u + 4u, val)) {
                                 return val;
                             }
                             return 0;
@@ -2540,7 +2579,7 @@ keel::i32 FontFace::kerning_units(keel::u32 leftGlyph, keel::u32 rightGlyph) con
                     }
                 }
             }
-            subOff += subLen;
+            sub_off += sub_len;
         }
     }
 
@@ -2551,262 +2590,251 @@ keel::i32 FontFace::kerning_units(keel::u32 leftGlyph, keel::u32 rightGlyph) con
 // TrueType `loca` + `glyf` Outline Extraction (Simple + Composite + `gvar`)
 // ==============================================================================
 
-bool FontFace::get_glyph_byte_range(keel::u32 glyphIndex, keel::u32& outOff, keel::u32& outLen) const noexcept {
-    if (glyphIndex >= m_numGlyphs || m_locaOffset == 0u || m_glyfOffset == 0u) {
+bool FontFace::get_glyph_byte_range(u32 glyph_index, u32& out_off, u32& out_len) const noexcept {
+    if (glyph_index >= m_num_glyphs || m_loca_offset == 0u || m_glyf_offset == 0u) {
         return false;
     }
-    keel::u32 g0 = 0u, g1 = 0u;
-    if (m_indexToLocFormat == 0) {
-        keel::u16 w0 = 0u, w1 = 0u;
-        const keel::usize pos = keel::as<keel::usize>(m_locaOffset) + keel::as<keel::usize>(glyphIndex) * 2u;
+    u32 g0 = 0u, g1 = 0u;
+    if (m_index_to_loc_format == 0) {
+        u16 w0 = 0u, w1 = 0u;
+        const usize pos = as<usize>(m_loca_offset) + as<usize>(glyph_index) * 2u;
         if (!read_u16(pos, w0) || !read_u16(pos + 2u, w1)) return false;
-        g0 = keel::as<keel::u32>(w0) * 2u;
-        g1 = keel::as<keel::u32>(w1) * 2u;
+        g0 = as<u32>(w0) * 2u;
+        g1 = as<u32>(w1) * 2u;
     } else {
-        const keel::usize pos = keel::as<keel::usize>(m_locaOffset) + keel::as<keel::usize>(glyphIndex) * 4u;
+        const usize pos = as<usize>(m_loca_offset) + as<usize>(glyph_index) * 4u;
         if (!read_u32(pos, g0) || !read_u32(pos + 4u, g1)) return false;
     }
-    if (g1 < g0 || g1 > m_glyfLength) {
+    if (g1 < g0 || g1 > m_glyf_length) {
         return false;
     }
-    outOff = m_glyfOffset + g0;
-    outLen = g1 - g0;
+    out_off = m_glyf_offset + g0;
+    out_len = g1 - g0;
     return true;
 }
 
-bool FontFace::extract_ttf_glyph_outline(
-    keel::u32 glyphIndex,
-    keel::f32 m00,
-    keel::f32 m01,
-    keel::f32 m10,
-    keel::f32 m11,
-    keel::f32 tx,
-    keel::f32 ty,
-    const Transform2D& xf,
-    keel::f32 flatness,
-    keel::u32 depth,
-    OutlineBuilder& out,
-    RasterScratch& scratch,
-    keel::Array<keel::f32>* outPointsX,
-    keel::Array<keel::f32>* outPointsY
-) const {
+bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 m10, f32 m11,
+                                         f32 tx, f32 ty, const Transform2D& xf, f32 flatness,
+                                         u32 depth, OutlineBuilder& out, RasterScratch& scratch,
+                                         Array<f32>* out_points_x,
+                                         Array<f32>* out_points_y) const {
     if (depth > 16u) return false;
-    keel::u32 gOff = 0u, gLen = 0u;
-    if (!get_glyph_byte_range(glyphIndex, gOff, gLen)) return false;
-    if (gLen == 0u) return true;
-    if (gLen < 10u) return false;
+    u32 g_off = 0u, g_len = 0u;
+    if (!get_glyph_byte_range(glyph_index, g_off, g_len)) return false;
+    if (g_len == 0u) return true;
+    if (g_len < 10u) return false;
 
-    keel::i16 numContours = 0;
-    if (!read_i16(gOff, numContours)) return false;
+    i16 num_contours = 0;
+    if (!read_i16(g_off, num_contours)) return false;
 
-    if (numContours > 0) {
-        const keel::usize endPtsOff = keel::as<keel::usize>(gOff) + 10u;
-        keel::u16 lastEndPt = 0u;
-        if (!read_u16(endPtsOff + keel::as<keel::usize>(numContours - 1) * 2u, lastEndPt)) return false;
-        const keel::u32 numPts = keel::as<keel::u32>(lastEndPt) + 1u;
-        if (numPts == 0u || numPts > 32768u) return false;
+    if (num_contours > 0) {
+        const usize end_pts_off = as<usize>(g_off) + 10u;
+        u16 last_end_pt = 0u;
+        if (!read_u16(end_pts_off + as<usize>(num_contours - 1) * 2u, last_end_pt)) return false;
+        const u32 num_pts = as<u32>(last_end_pt) + 1u;
+        if (num_pts == 0u || num_pts > 32768u) return false;
 
-        scratch.endPts.resize(keel::as<keel::usize>(numContours));
-        for (keel::i16 c = 0; c < numContours; ++c) {
-            if (!read_u16(endPtsOff + keel::as<keel::usize>(c) * 2u, scratch.endPts[keel::as<keel::usize>(c)])) return false;
+        scratch.end_pts.resize(as<usize>(num_contours));
+        for (i16 c = 0; c < num_contours; ++c) {
+            if (!read_u16(end_pts_off + as<usize>(c) * 2u, scratch.end_pts[as<usize>(c)])) {
+                return false;
+            }
         }
 
-        keel::usize cursor = endPtsOff + keel::as<keel::usize>(numContours) * 2u;
-        keel::u16 instrLen = 0u;
-        if (!read_u16(cursor, instrLen)) return false;
-        cursor += 2u + keel::as<keel::usize>(instrLen);
+        usize cursor = end_pts_off + as<usize>(num_contours) * 2u;
+        u16 instr_len = 0u;
+        if (!read_u16(cursor, instr_len)) return false;
+        cursor += 2u + as<usize>(instr_len);
 
-        scratch.flags.resize(numPts);
-        keel::u32 p = 0u;
-        while (p < numPts) {
-            keel::u8 fl = 0u;
+        scratch.flags.resize(num_pts);
+        u32 p = 0u;
+        while (p < num_pts) {
+            u8 fl = 0u;
             if (!read_u8(cursor++, fl)) return false;
             scratch.flags[p++] = fl;
             if ((fl & 0x08u) != 0u) {
-                keel::u8 rep = 0u;
+                u8 rep = 0u;
                 if (!read_u8(cursor++, rep)) return false;
-                for (keel::u32 r = 0u; r < rep && p < numPts; ++r) {
+                for (u32 r = 0u; r < rep && p < num_pts; ++r) {
                     scratch.flags[p++] = fl;
                 }
             }
         }
 
-        scratch.rawX.resize(numPts);
-        scratch.rawY.resize(numPts);
+        scratch.raw_x.resize(num_pts);
+        scratch.raw_y.resize(num_pts);
 
-        keel::i32 curX = 0;
-        for (keel::u32 i = 0u; i < numPts; ++i) {
-            const keel::u8 fl = scratch.flags[i];
+        i32 cur_x = 0;
+        for (u32 i = 0u; i < num_pts; ++i) {
+            const u8 fl = scratch.flags[i];
             if ((fl & 0x02u) != 0u) {
-                keel::u8 dx = 0u;
+                u8 dx = 0u;
                 if (!read_u8(cursor++, dx)) return false;
-                curX += ((fl & 0x10u) != 0u) ? keel::as<keel::i32>(dx) : -keel::as<keel::i32>(dx);
+                cur_x += ((fl & 0x10u) != 0u) ? as<i32>(dx) : -as<i32>(dx);
             } else if ((fl & 0x10u) == 0u) {
-                keel::i16 dx = 0;
+                i16 dx = 0;
                 if (!read_i16(cursor, dx)) return false;
                 cursor += 2u;
-                curX += dx;
+                cur_x += dx;
             }
-            scratch.rawX[i] = curX;
+            scratch.raw_x[i] = cur_x;
         }
 
-        keel::i32 curY = 0;
-        for (keel::u32 i = 0u; i < numPts; ++i) {
-            const keel::u8 fl = scratch.flags[i];
+        i32 cur_y = 0;
+        for (u32 i = 0u; i < num_pts; ++i) {
+            const u8 fl = scratch.flags[i];
             if ((fl & 0x04u) != 0u) {
-                keel::u8 dy = 0u;
+                u8 dy = 0u;
                 if (!read_u8(cursor++, dy)) return false;
-                curY += ((fl & 0x20u) != 0u) ? keel::as<keel::i32>(dy) : -keel::as<keel::i32>(dy);
+                cur_y += ((fl & 0x20u) != 0u) ? as<i32>(dy) : -as<i32>(dy);
             } else if ((fl & 0x20u) == 0u) {
-                keel::i16 dy = 0;
+                i16 dy = 0;
                 if (!read_i16(cursor, dy)) return false;
                 cursor += 2u;
-                curY += dy;
+                cur_y += dy;
             }
-            scratch.rawY[i] = curY;
+            scratch.raw_y[i] = cur_y;
         }
 
-        const bool applyVar = m_hasActiveVariation && (m_gvarOffset != 0u);
-        if (applyVar) {
-            apply_gvar_deltas(glyphIndex, scratch.rawX, scratch.rawY, scratch.endPts, numPts, scratch);
+        const bool apply_var = m_has_active_variation && (m_gvar_offset != 0u);
+        if (apply_var) {
+            apply_gvar_deltas(glyph_index, scratch.raw_x, scratch.raw_y, scratch.end_pts, num_pts,
+                              scratch);
         }
 
-        scratch.ptsX.resize(numPts);
-        scratch.ptsY.resize(numPts);
-        for (keel::u32 i = 0u; i < numPts; ++i) {
-            const keel::f32 ux = keel::as<keel::f32>(scratch.rawX[i]) + (applyVar ? scratch.varDeltaX[i] : 0.0f);
-            const keel::f32 uy = keel::as<keel::f32>(scratch.rawY[i]) + (applyVar ? scratch.varDeltaY[i] : 0.0f);
-            scratch.ptsX[i] = m00 * ux + m01 * uy + tx;
-            scratch.ptsY[i] = m10 * ux + m11 * uy + ty;
+        scratch.pts_x.resize(num_pts);
+        scratch.pts_y.resize(num_pts);
+        for (u32 i = 0u; i < num_pts; ++i) {
+            const f32 ux = as<f32>(scratch.raw_x[i]) + (apply_var ? scratch.var_delta_x[i] : 0.0f);
+            const f32 uy = as<f32>(scratch.raw_y[i]) + (apply_var ? scratch.var_delta_y[i] : 0.0f);
+            scratch.pts_x[i] = m00 * ux + m01 * uy + tx;
+            scratch.pts_y[i] = m10 * ux + m11 * uy + ty;
         }
 
-        if (xf.emboldenX > 0.0f || xf.emboldenY > 0.0f) {
-            apply_outline_embolden_y_up(
-                scratch.ptsX,
-                scratch.ptsY,
-                scratch.endPts,
-                xf.emboldenX,
-                xf.emboldenY,
-                scratch.boldRowScratch
-            );
+        if (xf.embolden_x > 0.0f || xf.embolden_y > 0.0f) {
+            apply_outline_embolden_y_up(scratch.pts_x, scratch.pts_y, scratch.end_pts,
+                                        xf.embolden_x, xf.embolden_y, scratch.bold_row_scratch);
         }
 
-        for (keel::u32 i = 0u; i < numPts; ++i) {
-            const keel::f32 fx = scratch.ptsX[i];
-            const keel::f32 fy = scratch.ptsY[i];
-            if (outPointsX && outPointsY) {
-                outPointsX->push_back(fx);
-                outPointsY->push_back(fy);
+        for (u32 i = 0u; i < num_pts; ++i) {
+            const f32 fx = scratch.pts_x[i];
+            const f32 fy = scratch.pts_y[i];
+            if (out_points_x && out_points_y) {
+                out_points_x->push_back(fx);
+                out_points_y->push_back(fy);
             }
-            const keel::f32 pyUp = xf.transform_y_up(fy);
-            scratch.ptsX[i] = xf.transform_x(fx, pyUp);
-            scratch.ptsY[i] = -pyUp;
+            const f32 py_up = xf.transform_y_up(fy);
+            scratch.pts_x[i] = xf.transform_x(fx, py_up);
+            scratch.pts_y[i] = -py_up;
         }
 
         if (depth == 0u) {
-            if (xf.hint.snapStems) {
-                apply_horizontal_stem_snapping(scratch.ptsX, scratch.ptsY, scratch.flags, scratch.endPts, xf.hint);
+            if (xf.hint.snap_stems) {
+                apply_horizontal_stem_snapping(scratch.pts_x, scratch.pts_y, scratch.flags,
+                                               scratch.end_pts, xf.hint);
             }
-            if (xf.hint.snapVerticalStems) {
-                apply_vertical_stem_snapping(scratch.ptsX, scratch.ptsY, scratch.flags, scratch.endPts, xf.hint);
+            if (xf.hint.snap_vertical_stems) {
+                apply_vertical_stem_snapping(scratch.pts_x, scratch.pts_y, scratch.flags,
+                                             scratch.end_pts, xf.hint);
             }
         }
 
-        keel::u32 startIdx = 0u;
-        for (keel::i16 c = 0; c < numContours; ++c) {
-            const keel::u32 endIdx = scratch.endPts[keel::as<keel::usize>(c)];
-            if (endIdx >= numPts || endIdx < startIdx) break;
-            const keel::u32 count = endIdx - startIdx + 1u;
+        u32 start_idx = 0u;
+        for (i16 c = 0; c < num_contours; ++c) {
+            const u32 end_idx = scratch.end_pts[as<usize>(c)];
+            if (end_idx >= num_pts || end_idx < start_idx) break;
+            const u32 count = end_idx - start_idx + 1u;
             if (count < 2u) {
-                startIdx = endIdx + 1u;
+                start_idx = end_idx + 1u;
                 continue;
             }
 
-            auto isOn = [&](keel::u32 idx) noexcept -> bool {
-                return (scratch.flags[startIdx + (idx % count)] & 0x01u) != 0u;
+            auto is_on = [&](u32 idx) noexcept -> bool {
+                return (scratch.flags[start_idx + (idx % count)] & 0x01u) != 0u;
             };
-            auto px = [&](keel::u32 idx) noexcept -> keel::f32 {
-                return scratch.ptsX[startIdx + (idx % count)];
+            auto px = [&](u32 idx) noexcept -> f32 {
+                return scratch.pts_x[start_idx + (idx % count)];
             };
-            auto py = [&](keel::u32 idx) noexcept -> keel::f32 {
-                return scratch.ptsY[startIdx + (idx % count)];
+            auto py = [&](u32 idx) noexcept -> f32 {
+                return scratch.pts_y[start_idx + (idx % count)];
             };
 
-            keel::f32 sx = 0.0f, sy = 0.0f;
-            keel::u32 firstLoopIdx = 0u;
-            if (isOn(0u)) {
+            f32 sx = 0.0f, sy = 0.0f;
+            u32 first_loop_idx = 0u;
+            if (is_on(0u)) {
                 sx = px(0u);
                 sy = py(0u);
-                firstLoopIdx = 1u;
-            } else if (isOn(count - 1u)) {
+                first_loop_idx = 1u;
+            } else if (is_on(count - 1u)) {
                 sx = px(count - 1u);
                 sy = py(count - 1u);
-                firstLoopIdx = 0u;
+                first_loop_idx = 0u;
             } else {
                 sx = 0.5f * (px(count - 1u) + px(0u));
                 sy = 0.5f * (py(count - 1u) + py(0u));
-                firstLoopIdx = 0u;
+                first_loop_idx = 0u;
             }
 
             out.move_to(sx, sy);
 
-            bool haveOff = false;
-            keel::f32 offX = 0.0f, offY = 0.0f;
-            const keel::u32 totalSteps = isOn(0u) ? (count - 1u) : (isOn(count - 1u) ? (count - 1u) : count);
+            bool have_off = false;
+            f32 off_x = 0.0f, off_y = 0.0f;
+            const u32 total_steps =
+                is_on(0u) ? (count - 1u) : (is_on(count - 1u) ? (count - 1u) : count);
 
-            for (keel::u32 step = 0u; step < totalSteps; ++step) {
-                const keel::u32 idx = firstLoopIdx + step;
-                const keel::f32 cx = px(idx);
-                const keel::f32 cy = py(idx);
-                if (isOn(idx)) {
-                    if (haveOff) {
-                        out.quad_to(offX, offY, cx, cy, flatness);
-                        haveOff = false;
+            for (u32 step = 0u; step < total_steps; ++step) {
+                const u32 idx = first_loop_idx + step;
+                const f32 cx = px(idx);
+                const f32 cy = py(idx);
+                if (is_on(idx)) {
+                    if (have_off) {
+                        out.quad_to(off_x, off_y, cx, cy, flatness);
+                        have_off = false;
                     } else {
                         out.line_to(cx, cy);
                     }
                 } else {
-                    if (haveOff) {
-                        const keel::f32 mx = 0.5f * (offX + cx);
-                        const keel::f32 my = 0.5f * (offY + cy);
-                        out.quad_to(offX, offY, mx, my, flatness);
+                    if (have_off) {
+                        const f32 mx = 0.5f * (off_x + cx);
+                        const f32 my = 0.5f * (off_y + cy);
+                        out.quad_to(off_x, off_y, mx, my, flatness);
                     }
-                    offX = cx;
-                    offY = cy;
-                    haveOff = true;
+                    off_x = cx;
+                    off_y = cy;
+                    have_off = true;
                 }
             }
 
-            if (haveOff) {
-                out.quad_to(offX, offY, sx, sy, flatness);
+            if (have_off) {
+                out.quad_to(off_x, off_y, sx, sy, flatness);
             }
             out.close_contour();
-            startIdx = endIdx + 1u;
+            start_idx = end_idx + 1u;
         }
         return true;
     }
 
-    if (numContours < 0) {
-        keel::usize cursor = keel::as<keel::usize>(gOff) + 10u;
-        keel::Array<keel::f32> parentPtsX;
-        keel::Array<keel::f32> parentPtsY;
+    if (num_contours < 0) {
+        usize cursor = as<usize>(g_off) + 10u;
+        Array<f32> parent_pts_x(m_alloc);
+        Array<f32> parent_pts_y(m_alloc);
 
-        constexpr keel::u16 kArg1And2AreWords = 0x0001u;
-        constexpr keel::u16 kArgsAreXYValues = 0x0002u;
-        constexpr keel::u16 kWeHaveAScale = 0x0008u;
-        constexpr keel::u16 kMoreComponents = 0x0020u;
-        constexpr keel::u16 kWeHaveAnXAndYScale = 0x0040u;
-        constexpr keel::u16 kWeHaveATwoByTwo = 0x0080u;
+        constexpr u16 kArg1And2AreWords = 0x0001u;
+        constexpr u16 kArgsAreXYValues = 0x0002u;
+        constexpr u16 kWeHaveAScale = 0x0008u;
+        constexpr u16 kMoreComponents = 0x0020u;
+        constexpr u16 kWeHaveAnXAndYScale = 0x0040u;
+        constexpr u16 kWeHaveATwoByTwo = 0x0080u;
 
         // First count components to support composite `gvar` component offset deltas when active
         struct CompDesc {
-            keel::u16 flags{0u};
-            keel::u16 gid{0u};
-            keel::i32 arg1{0};
-            keel::i32 arg2{0};
-            keel::f32 cm00{1.0f}, cm01{0.0f}, cm10{0.0f}, cm11{1.0f};
+            u16 flags{0u};
+            u16 gid{0u};
+            i32 arg1{0};
+            i32 arg2{0};
+            f32 cm00{1.0f}, cm01{0.0f}, cm10{0.0f}, cm11{1.0f};
         };
-        keel::SmallArray<CompDesc, 8> comps;
+        SmallArray<CompDesc, 8> comps;
         bool more = true;
         while (more && comps.size() < 64u) {
             CompDesc cd{};
@@ -2815,49 +2843,54 @@ bool FontFace::extract_ttf_glyph_outline(
 
             if ((cd.flags & kArg1And2AreWords) != 0u) {
                 if ((cd.flags & kArgsAreXYValues) != 0u) {
-                    keel::i16 a1 = 0, a2 = 0;
+                    i16 a1 = 0, a2 = 0;
                     if (!read_i16(cursor, a1) || !read_i16(cursor + 2u, a2)) return false;
-                    cd.arg1 = a1; cd.arg2 = a2;
+                    cd.arg1 = a1;
+                    cd.arg2 = a2;
                 } else {
-                    keel::u16 a1 = 0u, a2 = 0u;
+                    u16 a1 = 0u, a2 = 0u;
                     if (!read_u16(cursor, a1) || !read_u16(cursor + 2u, a2)) return false;
-                    cd.arg1 = a1; cd.arg2 = a2;
+                    cd.arg1 = a1;
+                    cd.arg2 = a2;
                 }
                 cursor += 4u;
             } else {
                 if ((cd.flags & kArgsAreXYValues) != 0u) {
-                    keel::u8 b1 = 0u, b2 = 0u;
+                    u8 b1 = 0u, b2 = 0u;
                     if (!read_u8(cursor, b1) || !read_u8(cursor + 1u, b2)) return false;
-                    cd.arg1 = keel::as<keel::i8>(b1);
-                    cd.arg2 = keel::as<keel::i8>(b2);
+                    cd.arg1 = as<i8>(b1);
+                    cd.arg2 = as<i8>(b2);
                 } else {
-                    keel::u8 b1 = 0u, b2 = 0u;
+                    u8 b1 = 0u, b2 = 0u;
                     if (!read_u8(cursor, b1) || !read_u8(cursor + 1u, b2)) return false;
-                    cd.arg1 = b1; cd.arg2 = b2;
+                    cd.arg1 = b1;
+                    cd.arg2 = b2;
                 }
                 cursor += 2u;
             }
 
             if ((cd.flags & kWeHaveAScale) != 0u) {
-                keel::i16 s = 0;
+                i16 s = 0;
                 if (!read_i16(cursor, s)) return false;
                 cursor += 2u;
-                cd.cm00 = cd.cm11 = keel::as<keel::f32>(s) / 16384.0f;
+                cd.cm00 = cd.cm11 = as<f32>(s) / 16384.0f;
             } else if ((cd.flags & kWeHaveAnXAndYScale) != 0u) {
-                keel::i16 sx = 0, sy = 0;
+                i16 sx = 0, sy = 0;
                 if (!read_i16(cursor, sx) || !read_i16(cursor + 2u, sy)) return false;
                 cursor += 4u;
-                cd.cm00 = keel::as<keel::f32>(sx) / 16384.0f;
-                cd.cm11 = keel::as<keel::f32>(sy) / 16384.0f;
+                cd.cm00 = as<f32>(sx) / 16384.0f;
+                cd.cm11 = as<f32>(sy) / 16384.0f;
             } else if ((cd.flags & kWeHaveATwoByTwo) != 0u) {
-                keel::i16 a = 0, b = 0, c = 0, d = 0;
+                i16 a = 0, b = 0, c = 0, d = 0;
                 if (!read_i16(cursor, a) || !read_i16(cursor + 2u, b) ||
-                    !read_i16(cursor + 4u, c) || !read_i16(cursor + 6u, d)) return false;
+                    !read_i16(cursor + 4u, c) || !read_i16(cursor + 6u, d)) {
+                    return false;
+                }
                 cursor += 8u;
-                cd.cm00 = keel::as<keel::f32>(a) / 16384.0f;
-                cd.cm10 = keel::as<keel::f32>(b) / 16384.0f;
-                cd.cm01 = keel::as<keel::f32>(c) / 16384.0f;
-                cd.cm11 = keel::as<keel::f32>(d) / 16384.0f;
+                cd.cm00 = as<f32>(a) / 16384.0f;
+                cd.cm10 = as<f32>(b) / 16384.0f;
+                cd.cm01 = as<f32>(c) / 16384.0f;
+                cd.cm11 = as<f32>(d) / 16384.0f;
             }
 
             comps.push_back(cd);
@@ -2865,52 +2898,55 @@ bool FontFace::extract_ttf_glyph_outline(
         }
 
         // Composite gvar component offset deltas (if present)
-        keel::SmallArray<keel::f32, 8> compDx;
-        keel::SmallArray<keel::f32, 8> compDy;
-        if (m_hasActiveVariation && m_gvarOffset != 0u && !comps.empty()) {
-            keel::Array<keel::i32> zeroOrig(comps.size(), 0);
-            keel::Array<keel::u16> emptyEndPts;
-            apply_gvar_deltas(glyphIndex, zeroOrig, zeroOrig, emptyEndPts, keel::as<keel::u32>(comps.size()), scratch);
-            for (keel::usize i = 0u; i < comps.size(); ++i) {
-                compDx.push_back(scratch.varDeltaX[i]);
-                compDy.push_back(scratch.varDeltaY[i]);
+        SmallArray<f32, 8> comp_dx;
+        SmallArray<f32, 8> comp_dy;
+        if (m_has_active_variation && m_gvar_offset != 0u && !comps.empty()) {
+            Array<i32> zero_orig(comps.size(), 0, m_alloc);
+            Array<u16> empty_end_pts(m_alloc);
+            apply_gvar_deltas(glyph_index, zero_orig, zero_orig, empty_end_pts,
+                              as<u32>(comps.size()), scratch);
+            for (usize i = 0u; i < comps.size(); ++i) {
+                comp_dx.push_back(scratch.var_delta_x[i]);
+                comp_dy.push_back(scratch.var_delta_y[i]);
             }
         }
 
-        for (keel::usize i = 0u; i < comps.size(); ++i) {
+        for (usize i = 0u; i < comps.size(); ++i) {
             const CompDesc& cd = comps[i];
-            keel::f32 ctx = 0.0f, cty = 0.0f;
+            f32 ctx = 0.0f, cty = 0.0f;
             if ((cd.flags & kArgsAreXYValues) != 0u) {
-                ctx = keel::as<keel::f32>(cd.arg1) + ((i < compDx.size()) ? compDx[i] : 0.0f);
-                cty = keel::as<keel::f32>(cd.arg2) + ((i < compDy.size()) ? compDy[i] : 0.0f);
+                ctx = as<f32>(cd.arg1) + ((i < comp_dx.size()) ? comp_dx[i] : 0.0f);
+                cty = as<f32>(cd.arg2) + ((i < comp_dy.size()) ? comp_dy[i] : 0.0f);
             } else {
-                keel::Array<keel::f32> compPtsX;
-                keel::Array<keel::f32> compPtsY;
+                Array<f32> comp_pts_x(m_alloc);
+                Array<f32> comp_pts_y(m_alloc);
                 OutlineBuilder dummy{};
-                (void)extract_ttf_glyph_outline(cd.gid, cd.cm00, cd.cm01, cd.cm10, cd.cm11, 0.0f, 0.0f, xf, flatness, depth + 1u, dummy, scratch, &compPtsX, &compPtsY);
-                if (cd.arg1 >= 0 && keel::as<keel::usize>(cd.arg1) < parentPtsX.size() &&
-                    cd.arg2 >= 0 && keel::as<keel::usize>(cd.arg2) < compPtsX.size()) {
-                    ctx = parentPtsX[keel::as<keel::usize>(cd.arg1)] - compPtsX[keel::as<keel::usize>(cd.arg2)];
-                    cty = parentPtsY[keel::as<keel::usize>(cd.arg1)] - compPtsY[keel::as<keel::usize>(cd.arg2)];
+                (void)extract_ttf_glyph_outline(cd.gid, cd.cm00, cd.cm01, cd.cm10, cd.cm11, 0.0f,
+                                                0.0f, xf, flatness, depth + 1u, dummy, scratch,
+                                                &comp_pts_x, &comp_pts_y);
+                if (cd.arg1 >= 0 && as<usize>(cd.arg1) < parent_pts_x.size() && cd.arg2 >= 0 &&
+                    as<usize>(cd.arg2) < comp_pts_x.size()) {
+                    ctx = parent_pts_x[as<usize>(cd.arg1)] - comp_pts_x[as<usize>(cd.arg2)];
+                    cty = parent_pts_y[as<usize>(cd.arg1)] - comp_pts_y[as<usize>(cd.arg2)];
                 }
             }
 
-            const keel::f32 nm00 = m00 * cd.cm00 + m01 * cd.cm10;
-            const keel::f32 nm01 = m00 * cd.cm01 + m01 * cd.cm11;
-            const keel::f32 nm10 = m10 * cd.cm00 + m11 * cd.cm10;
-            const keel::f32 nm11 = m10 * cd.cm01 + m11 * cd.cm11;
-            const keel::f32 ntx = m00 * ctx + m01 * cty + tx;
-            const keel::f32 nty = m10 * ctx + m11 * cty + ty;
+            const f32 nm00 = m00 * cd.cm00 + m01 * cd.cm10;
+            const f32 nm01 = m00 * cd.cm01 + m01 * cd.cm11;
+            const f32 nm10 = m10 * cd.cm00 + m11 * cd.cm10;
+            const f32 nm11 = m10 * cd.cm01 + m11 * cd.cm11;
+            const f32 ntx = m00 * ctx + m01 * cty + tx;
+            const f32 nty = m10 * ctx + m11 * cty + ty;
 
-            (void)extract_ttf_glyph_outline(
-                cd.gid, nm00, nm01, nm10, nm11, ntx, nty, xf, flatness, depth + 1u, out, scratch, &parentPtsX, &parentPtsY
-            );
+            (void)extract_ttf_glyph_outline(cd.gid, nm00, nm01, nm10, nm11, ntx, nty, xf, flatness,
+                                            depth + 1u, out, scratch, &parent_pts_x,
+                                            &parent_pts_y);
         }
 
-        if (outPointsX && outPointsY) {
-            for (keel::usize i = 0u; i < parentPtsX.size(); ++i) {
-                outPointsX->push_back(parentPtsX[i]);
-                outPointsY->push_back(parentPtsY[i]);
+        if (out_points_x && out_points_y) {
+            for (usize i = 0u; i < parent_pts_x.size(); ++i) {
+                out_points_x->push_back(parent_pts_x[i]);
+                out_points_y->push_back(parent_pts_y[i]);
             }
         }
         return true;
@@ -2923,261 +2959,275 @@ bool FontFace::extract_ttf_glyph_outline(
 // OpenType CFF v1 Parser & Type 2 Charstring Interpreter (.otf)
 // ==============================================================================
 
-bool FontFace::parse_cff_index(keel::usize off, CffIndex& out) const noexcept {
+bool FontFace::parse_cff_index(usize off, CffIndex& out) const noexcept {
     out = CffIndex{};
-    keel::u16 count = 0u;
+    u16 count = 0u;
     if (!read_u16(off, count)) return false;
     out.count = count;
     if (count == 0u) {
-        out.endOffset = keel::as<keel::u32>(off + 2u);
+        out.end_offset = as<u32>(off + 2u);
         return true;
     }
-    keel::u8 offSize = 0u;
-    if (!read_u8(off + 2u, offSize) || offSize < 1u || offSize > 4u) return false;
-    out.offSize = offSize;
-    out.offsetsStart = keel::as<keel::u32>(off + 3u);
-    out.dataStart = keel::as<keel::u32>(off + 3u + keel::as<keel::usize>(count + 1u) * keel::as<keel::usize>(offSize));
+    u8 off_size = 0u;
+    if (!read_u8(off + 2u, off_size) || off_size < 1u || off_size > 4u) return false;
+    out.off_size = off_size;
+    out.offsets_start = as<u32>(off + 3u);
+    out.data_start = as<u32>(off + 3u + as<usize>(count + 1u) * as<usize>(off_size));
 
-    const keel::usize lastOffPos = keel::as<keel::usize>(out.offsetsStart) + keel::as<keel::usize>(count) * keel::as<keel::usize>(offSize);
-    if (lastOffPos + offSize > m_size) return false;
-    keel::u32 lastVal = 0u;
-    for (keel::u8 b = 0u; b < offSize; ++b) {
-        keel::u8 byte = 0u;
-        if (!read_u8(lastOffPos + b, byte)) return false;
-        lastVal = (lastVal << 8u) | byte;
+    const usize last_off_pos =
+        as<usize>(out.offsets_start) + as<usize>(count) * as<usize>(off_size);
+    if (last_off_pos + off_size > m_data.size()) return false;
+    u32 last_val = 0u;
+    for (u8 b = 0u; b < off_size; ++b) {
+        u8 byte = 0u;
+        if (!read_u8(last_off_pos + b, byte)) return false;
+        last_val = (last_val << 8u) | byte;
     }
-    if (lastVal < 1u) return false;
-    const keel::usize endOff = keel::as<keel::usize>(out.dataStart) + keel::as<keel::usize>(lastVal - 1u);
-    if (endOff > m_size) return false;
-    out.endOffset = keel::as<keel::u32>(endOff);
+    if (last_val < 1u) return false;
+    const usize end_off = as<usize>(out.data_start) + as<usize>(last_val - 1u);
+    if (end_off > m_data.size()) return false;
+    out.end_offset = as<u32>(end_off);
     return true;
 }
 
-bool FontFace::get_cff_index_item(
-    const CffIndex& idx,
-    keel::u32 i,
-    keel::u32& outOff,
-    keel::u32& outLen
-) const noexcept {
-    if (i >= idx.count || idx.offSize < 1u || idx.offSize > 4u) return false;
-    auto readOff = [&](keel::u32 k, keel::u32& val) noexcept -> bool {
-        const keel::usize pos = keel::as<keel::usize>(idx.offsetsStart) + keel::as<keel::usize>(k) * keel::as<keel::usize>(idx.offSize);
+bool FontFace::get_cff_index_item(const CffIndex& idx, u32 i, u32& out_off,
+                                  u32& out_len) const noexcept {
+    if (i >= idx.count || idx.off_size < 1u || idx.off_size > 4u) return false;
+    auto read_off = [&](u32 k, u32& val) noexcept -> bool {
+        const usize pos =
+            as<usize>(idx.offsets_start) + as<usize>(k) * as<usize>(idx.off_size);
         val = 0u;
-        for (keel::u8 b = 0u; b < idx.offSize; ++b) {
-            keel::u8 byte = 0u;
+        for (u8 b = 0u; b < idx.off_size; ++b) {
+            u8 byte = 0u;
             if (!read_u8(pos + b, byte)) return false;
             val = (val << 8u) | byte;
         }
         return val >= 1u;
     };
-    keel::u32 o0 = 0u, o1 = 0u;
-    if (!readOff(i, o0) || !readOff(i + 1u, o1) || o1 < o0) return false;
-    outOff = idx.dataStart + (o0 - 1u);
-    outLen = o1 - o0;
-    return (keel::as<keel::usize>(outOff) + keel::as<keel::usize>(outLen) <= m_size);
+    u32 o0 = 0u, o1 = 0u;
+    if (!read_off(i, o0) || !read_off(i + 1u, o1) || o1 < o0) return false;
+    out_off = idx.data_start + (o0 - 1u);
+    out_len = o1 - o0;
+    return (as<usize>(out_off) + as<usize>(out_len) <= m_data.size());
 }
 
-bool FontFace::parse_cff_private_dict(keel::u32 privOff, keel::u32 privSize, CffFdInfo& outFd) const noexcept {
-    outFd.privateOffset = privOff;
-    outFd.privateSize = privSize;
-    outFd.localSubrs = CffIndex{};
-    if (privSize == 0u || keel::as<keel::usize>(privOff) + keel::as<keel::usize>(privSize) > m_size) {
+bool FontFace::parse_cff_private_dict(u32 priv_off, u32 priv_size,
+                                      CffFdInfo& out_fd) const noexcept {
+    out_fd.private_offset = priv_off;
+    out_fd.private_size = priv_size;
+    out_fd.local_subrs = CffIndex{};
+    if (priv_size == 0u || as<usize>(priv_off) + as<usize>(priv_size) > m_data.size()) {
         return true;
     }
 
-    keel::usize p = keel::as<keel::usize>(privOff);
-    const keel::usize end = p + keel::as<keel::usize>(privSize);
-    keel::StaticArray<keel::i32, 48> stack{};
-    keel::usize sp = 0u;
+    usize p = as<usize>(priv_off);
+    const usize end = p + as<usize>(priv_size);
+    StaticArray<i32, 48> stack{};
+    usize sp = 0u;
 
     while (p < end) {
-        keel::u8 b0 = 0u;
+        u8 b0 = 0u;
         if (!read_u8(p++, b0)) break;
         if (b0 <= 21u) {
-            keel::u32 op = b0;
+            u32 op = b0;
             if (b0 == 12u) {
-                keel::u8 b1 = 0u;
+                u8 b1 = 0u;
                 if (!read_u8(p++, b1)) break;
                 op = 0x0C00u | b1;
             }
             if (op == 19u && sp >= 1u) {
-                const keel::i32 rel = stack[sp - 1u];
+                const i32 rel = stack[sp - 1u];
                 if (rel > 0) {
-                    (void)parse_cff_index(keel::as<keel::usize>(privOff) + keel::as<keel::usize>(rel), outFd.localSubrs);
+                    (void)parse_cff_index(as<usize>(priv_off) + as<usize>(rel), out_fd.local_subrs);
                 }
             }
             sp = 0u;
         } else if (b0 == 28u) {
-            keel::i16 v = 0;
+            i16 v = 0;
             if (!read_i16(p, v)) break;
             p += 2u;
             if (sp < stack.size()) stack[sp++] = v;
         } else if (b0 == 29u) {
-            keel::i32 v = 0;
+            i32 v = 0;
             if (!read_i32(p, v)) break;
             p += 4u;
             if (sp < stack.size()) stack[sp++] = v;
         } else if (b0 == 30u) {
             while (p < end) {
-                keel::u8 nb = 0u;
+                u8 nb = 0u;
                 if (!read_u8(p++, nb)) break;
                 if ((nb >> 4u) == 0x0Fu || (nb & 0x0Fu) == 0x0Fu) break;
             }
             if (sp < stack.size()) stack[sp++] = 0;
         } else if (b0 >= 32u && b0 <= 246u) {
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::i32>(b0) - 139;
+            if (sp < stack.size()) stack[sp++] = as<i32>(b0) - 139;
         } else if (b0 >= 247u && b0 <= 250u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(p++, b1)) break;
-            if (sp < stack.size()) stack[sp++] = (keel::as<keel::i32>(b0) - 247) * 256 + keel::as<keel::i32>(b1) + 108;
+            if (sp < stack.size()) stack[sp++] = (as<i32>(b0) - 247) * 256 + as<i32>(b1) + 108;
         } else if (b0 >= 251u && b0 <= 254u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(p++, b1)) break;
-            if (sp < stack.size()) stack[sp++] = -(keel::as<keel::i32>(b0) - 251) * 256 - keel::as<keel::i32>(b1) - 108;
+            if (sp < stack.size()) stack[sp++] = -(as<i32>(b0) - 251) * 256 - as<i32>(b1) - 108;
         }
     }
     return true;
 }
 
-bool FontFace::parse_cff(keel::u32 offset, keel::u32 length) noexcept {
+bool FontFace::parse_cff(u32 offset, u32 length) {
     if (length < 4u) return false;
-    m_cffOffset = offset;
-    m_cffLength = length;
+    m_cff_offset = offset;
+    m_cff_length = length;
 
-    keel::u8 major = 0u, hdrSize = 0u;
-    if (!read_u8(offset, major) || major != 1u || !read_u8(keel::as<keel::usize>(offset) + 2u, hdrSize) || hdrSize < 4u) {
+    u8 major = 0u, hdr_size = 0u;
+    if (!read_u8(offset, major) || major != 1u || !read_u8(as<usize>(offset) + 2u, hdr_size) ||
+        hdr_size < 4u) {
         return false;
     }
 
-    CffIndex nameIdx{}, topDictIdx{}, stringIdx{};
-    if (!parse_cff_index(keel::as<keel::usize>(offset) + hdrSize, nameIdx)) return false;
-    if (!parse_cff_index(nameIdx.endOffset, topDictIdx) || topDictIdx.count == 0u) return false;
-    if (!parse_cff_index(topDictIdx.endOffset, stringIdx)) return false;
-    if (!parse_cff_index(stringIdx.endOffset, m_cffGlobalSubrs)) return false;
+    CffIndex name_idx{}, top_dict_idx{}, string_idx{};
+    if (!parse_cff_index(as<usize>(offset) + hdr_size, name_idx)) return false;
+    if (!parse_cff_index(name_idx.end_offset, top_dict_idx) || top_dict_idx.count == 0u) {
+        return false;
+    }
+    if (!parse_cff_index(top_dict_idx.end_offset, string_idx)) return false;
+    if (!parse_cff_index(string_idx.end_offset, m_cff_global_subrs)) return false;
 
-    keel::u32 topOff = 0u, topLen = 0u;
-    if (!get_cff_index_item(topDictIdx, 0u, topOff, topLen)) return false;
+    u32 top_off = 0u, top_len = 0u;
+    if (!get_cff_index_item(top_dict_idx, 0u, top_off, top_len)) return false;
 
-    keel::u32 charStringsRel = 0u;
-    keel::u32 privSize = 0u, privRel = 0u;
-    keel::u32 fdArrayRel = 0u, fdSelectRel = 0u;
+    u32 char_strings_rel = 0u;
+    u32 priv_size = 0u, priv_rel = 0u;
+    u32 fd_array_rel = 0u, fd_select_rel = 0u;
 
-    keel::usize p = topOff;
-    const keel::usize end = keel::as<keel::usize>(topOff) + keel::as<keel::usize>(topLen);
-    keel::StaticArray<keel::i32, 48> stack{};
-    keel::usize sp = 0u;
+    usize p = top_off;
+    const usize end = as<usize>(top_off) + as<usize>(top_len);
+    StaticArray<i32, 48> stack{};
+    usize sp = 0u;
 
     while (p < end) {
-        keel::u8 b0 = 0u;
+        u8 b0 = 0u;
         if (!read_u8(p++, b0)) break;
         if (b0 <= 21u) {
-            keel::u32 op = b0;
+            u32 op = b0;
             if (b0 == 12u) {
-                keel::u8 b1 = 0u;
+                u8 b1 = 0u;
                 if (!read_u8(p++, b1)) break;
                 op = 0x0C00u | b1;
             }
             if (op == 17u && sp >= 1u) {
-                charStringsRel = keel::as<keel::u32>(stack[sp - 1u]);
+                char_strings_rel = as<u32>(stack[sp - 1u]);
             } else if (op == 18u && sp >= 2u) {
-                privSize = keel::as<keel::u32>(stack[sp - 2u]);
-                privRel = keel::as<keel::u32>(stack[sp - 1u]);
+                priv_size = as<u32>(stack[sp - 2u]);
+                priv_rel = as<u32>(stack[sp - 1u]);
             } else if (op == 0x0C24u && sp >= 1u) {
-                fdArrayRel = keel::as<keel::u32>(stack[sp - 1u]);
+                fd_array_rel = as<u32>(stack[sp - 1u]);
             } else if (op == 0x0C25u && sp >= 1u) {
-                fdSelectRel = keel::as<keel::u32>(stack[sp - 1u]);
+                fd_select_rel = as<u32>(stack[sp - 1u]);
             }
             sp = 0u;
         } else if (b0 == 28u) {
-            keel::i16 v = 0;
+            i16 v = 0;
             if (!read_i16(p, v)) break;
             p += 2u;
             if (sp < stack.size()) stack[sp++] = v;
         } else if (b0 == 29u) {
-            keel::i32 v = 0;
+            i32 v = 0;
             if (!read_i32(p, v)) break;
             p += 4u;
             if (sp < stack.size()) stack[sp++] = v;
         } else if (b0 == 30u) {
             while (p < end) {
-                keel::u8 nb = 0u;
+                u8 nb = 0u;
                 if (!read_u8(p++, nb)) break;
                 if ((nb >> 4u) == 0x0Fu || (nb & 0x0Fu) == 0x0Fu) break;
             }
             if (sp < stack.size()) stack[sp++] = 0;
         } else if (b0 >= 32u && b0 <= 246u) {
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::i32>(b0) - 139;
+            if (sp < stack.size()) stack[sp++] = as<i32>(b0) - 139;
         } else if (b0 >= 247u && b0 <= 250u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(p++, b1)) break;
-            if (sp < stack.size()) stack[sp++] = (keel::as<keel::i32>(b0) - 247) * 256 + keel::as<keel::i32>(b1) + 108;
+            if (sp < stack.size()) stack[sp++] = (as<i32>(b0) - 247) * 256 + as<i32>(b1) + 108;
         } else if (b0 >= 251u && b0 <= 254u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(p++, b1)) break;
-            if (sp < stack.size()) stack[sp++] = -(keel::as<keel::i32>(b0) - 251) * 256 - keel::as<keel::i32>(b1) - 108;
+            if (sp < stack.size()) stack[sp++] = -(as<i32>(b0) - 251) * 256 - as<i32>(b1) - 108;
         }
     }
 
-    if (charStringsRel == 0u) return false;
-    if (!parse_cff_index(keel::as<keel::usize>(offset) + charStringsRel, m_cffCharStrings) || m_cffCharStrings.count == 0u) {
+    if (char_strings_rel == 0u) return false;
+    if (!parse_cff_index(as<usize>(offset) + char_strings_rel, m_cff_char_strings) ||
+        m_cff_char_strings.count == 0u) {
         return false;
     }
 
-    if (privSize > 0u && privRel > 0u) {
-        (void)parse_cff_private_dict(offset + privRel, privSize, m_cffDefaultFd);
+    if (priv_size > 0u && priv_rel > 0u) {
+        (void)parse_cff_private_dict(offset + priv_rel, priv_size, m_cff_default_fd);
     }
 
-    if (fdArrayRel > 0u && fdSelectRel > 0u) {
-        m_cffFdSelectOffset = offset + fdSelectRel;
-        CffIndex fdIdx{};
-        if (parse_cff_index(keel::as<keel::usize>(offset) + fdArrayRel, fdIdx)) {
-            m_cffFdArray.resize(fdIdx.count);
-            for (keel::u32 i = 0u; i < fdIdx.count; ++i) {
-                keel::u32 fOff = 0u, fLen = 0u;
-                if (!get_cff_index_item(fdIdx, i, fOff, fLen)) continue;
-                keel::usize fp = fOff;
-                const keel::usize fend = keel::as<keel::usize>(fOff) + keel::as<keel::usize>(fLen);
-                keel::usize fsp = 0u;
-                keel::u32 pSz = 0u, pRel = 0u;
+    if (fd_array_rel > 0u && fd_select_rel > 0u) {
+        m_cff_fd_select_offset = offset + fd_select_rel;
+        CffIndex fd_idx{};
+        if (parse_cff_index(as<usize>(offset) + fd_array_rel, fd_idx)) {
+            m_cff_fd_array.resize(fd_idx.count);
+            for (u32 i = 0u; i < fd_idx.count; ++i) {
+                u32 f_off = 0u, f_len = 0u;
+                if (!get_cff_index_item(fd_idx, i, f_off, f_len)) continue;
+                usize fp = f_off;
+                const usize fend = as<usize>(f_off) + as<usize>(f_len);
+                usize fsp = 0u;
+                u32 p_sz = 0u, p_rel = 0u;
                 while (fp < fend) {
-                    keel::u8 b0 = 0u;
+                    u8 b0 = 0u;
                     if (!read_u8(fp++, b0)) break;
                     if (b0 <= 21u) {
-                        keel::u32 op = b0;
+                        u32 op = b0;
                         if (b0 == 12u) {
-                            keel::u8 b1 = 0u;
+                            u8 b1 = 0u;
                             if (!read_u8(fp++, b1)) break;
                             op = 0x0C00u | b1;
                         }
                         if (op == 18u && fsp >= 2u) {
-                            pSz = keel::as<keel::u32>(stack[fsp - 2u]);
-                            pRel = keel::as<keel::u32>(stack[fsp - 1u]);
+                            p_sz = as<u32>(stack[fsp - 2u]);
+                            p_rel = as<u32>(stack[fsp - 1u]);
                         }
                         fsp = 0u;
                     } else if (b0 == 28u) {
-                        keel::i16 v = 0; if (!read_i16(fp, v)) break; fp += 2u;
+                        i16 v = 0;
+                        if (!read_i16(fp, v)) break;
+                        fp += 2u;
                         if (fsp < stack.size()) stack[fsp++] = v;
                     } else if (b0 == 29u) {
-                        keel::i32 v = 0; if (!read_i32(fp, v)) break; fp += 4u;
+                        i32 v = 0;
+                        if (!read_i32(fp, v)) break;
+                        fp += 4u;
                         if (fsp < stack.size()) stack[fsp++] = v;
                     } else if (b0 == 30u) {
                         while (fp < fend) {
-                            keel::u8 nb = 0u; if (!read_u8(fp++, nb)) break;
+                            u8 nb = 0u;
+                            if (!read_u8(fp++, nb)) break;
                             if ((nb >> 4u) == 0x0Fu || (nb & 0x0Fu) == 0x0Fu) break;
                         }
                         if (fsp < stack.size()) stack[fsp++] = 0;
                     } else if (b0 >= 32u && b0 <= 246u) {
-                        if (fsp < stack.size()) stack[fsp++] = keel::as<keel::i32>(b0) - 139;
+                        if (fsp < stack.size()) stack[fsp++] = as<i32>(b0) - 139;
                     } else if (b0 >= 247u && b0 <= 250u) {
-                        keel::u8 b1 = 0u; if (!read_u8(fp++, b1)) break;
-                        if (fsp < stack.size()) stack[fsp++] = (keel::as<keel::i32>(b0) - 247) * 256 + keel::as<keel::i32>(b1) + 108;
+                        u8 b1 = 0u;
+                        if (!read_u8(fp++, b1)) break;
+                        if (fsp < stack.size()) {
+                            stack[fsp++] = (as<i32>(b0) - 247) * 256 + as<i32>(b1) + 108;
+                        }
                     } else if (b0 >= 251u && b0 <= 254u) {
-                        keel::u8 b1 = 0u; if (!read_u8(fp++, b1)) break;
-                        if (fsp < stack.size()) stack[fsp++] = -(keel::as<keel::i32>(b0) - 251) * 256 - keel::as<keel::i32>(b1) - 108;
+                        u8 b1 = 0u;
+                        if (!read_u8(fp++, b1)) break;
+                        if (fsp < stack.size()) {
+                            stack[fsp++] = -(as<i32>(b0) - 251) * 256 - as<i32>(b1) - 108;
+                        }
                     }
                 }
-                if (pSz > 0u && pRel > 0u) {
-                    (void)parse_cff_private_dict(offset + pRel, pSz, m_cffFdArray[i]);
+                if (p_sz > 0u && p_rel > 0u) {
+                    (void)parse_cff_private_dict(offset + p_rel, p_sz, m_cff_fd_array[i]);
                 }
             }
         }
@@ -3186,275 +3236,280 @@ bool FontFace::parse_cff(keel::u32 offset, keel::u32 length) noexcept {
     return true;
 }
 
-bool FontFace::extract_cff_glyph_outline(
-    keel::u32 glyphIndex,
-    const Transform2D& xf,
-    keel::f32 flatness,
-    OutlineBuilder& out
-) const {
-    keel::u32 csOff = 0u, csLen = 0u;
-    if (!get_cff_index_item(m_cffCharStrings, glyphIndex, csOff, csLen)) {
+bool FontFace::extract_cff_glyph_outline(u32 glyph_index, const Transform2D& xf, f32 flatness,
+                                         OutlineBuilder& out) const {
+    u32 cs_off = 0u, cs_len = 0u;
+    if (!get_cff_index_item(m_cff_char_strings, glyph_index, cs_off, cs_len)) {
         return false;
     }
 
-    const CffIndex* localSubrs = &m_cffDefaultFd.localSubrs;
-    if (m_cffFdSelectOffset != 0u && !m_cffFdArray.empty()) {
-        keel::u8 fmt = 0u;
-        if (read_u8(m_cffFdSelectOffset, fmt)) {
-            keel::u32 fdIdx = 0u;
+    const CffIndex* local_subrs = &m_cff_default_fd.local_subrs;
+    if (m_cff_fd_select_offset != 0u && !m_cff_fd_array.empty()) {
+        u8 fmt = 0u;
+        if (read_u8(m_cff_fd_select_offset, fmt)) {
+            u32 fd_idx = 0u;
             if (fmt == 0u) {
-                keel::u8 v = 0u;
-                if (read_u8(keel::as<keel::usize>(m_cffFdSelectOffset) + 1u + glyphIndex, v)) fdIdx = v;
+                u8 v = 0u;
+                if (read_u8(as<usize>(m_cff_fd_select_offset) + 1u + glyph_index, v)) fd_idx = v;
             } else if (fmt == 3u) {
-                keel::u16 nRanges = 0u;
-                if (read_u16(keel::as<keel::usize>(m_cffFdSelectOffset) + 1u, nRanges)) {
-                    for (keel::u16 r = 0u; r < nRanges; ++r) {
-                        const keel::usize rOff = keel::as<keel::usize>(m_cffFdSelectOffset) + 3u + keel::as<keel::usize>(r) * 3u;
-                        keel::u16 first = 0u, nextFirst = 0u;
-                        keel::u8 fd = 0u;
-                        if (!read_u16(rOff, first) || !read_u8(rOff + 2u, fd) || !read_u16(rOff + 3u, nextFirst)) break;
-                        if (glyphIndex >= first && glyphIndex < nextFirst) {
-                            fdIdx = fd;
+                u16 n_ranges = 0u;
+                if (read_u16(as<usize>(m_cff_fd_select_offset) + 1u, n_ranges)) {
+                    for (u16 r = 0u; r < n_ranges; ++r) {
+                        const usize r_off =
+                            as<usize>(m_cff_fd_select_offset) + 3u + as<usize>(r) * 3u;
+                        u16 first = 0u, next_first = 0u;
+                        u8 fd = 0u;
+                        if (!read_u16(r_off, first) || !read_u8(r_off + 2u, fd) ||
+                            !read_u16(r_off + 3u, next_first)) {
+                            break;
+                        }
+                        if (glyph_index >= first && glyph_index < next_first) {
+                            fd_idx = fd;
                             break;
                         }
                     }
                 }
             }
-            if (fdIdx < m_cffFdArray.size()) {
-                localSubrs = &m_cffFdArray[fdIdx].localSubrs;
+            if (fd_idx < m_cff_fd_array.size()) {
+                local_subrs = &m_cff_fd_array[fd_idx].local_subrs;
             }
         }
     }
 
     struct CallFrame {
-        keel::usize pos{0u};
-        keel::usize end{0u};
+        usize pos{0u};
+        usize end{0u};
     };
 
-    keel::StaticArray<CallFrame, 12> callStack{};
-    keel::usize callDepth = 0u;
-    callStack[callDepth++] = CallFrame{csOff, keel::as<keel::usize>(csOff) + keel::as<keel::usize>(csLen)};
+    StaticArray<CallFrame, 12> call_stack{};
+    usize call_depth = 0u;
+    call_stack[call_depth++] = CallFrame{cs_off, as<usize>(cs_off) + as<usize>(cs_len)};
 
-    keel::StaticArray<keel::f32, 64> stack{};
-    keel::usize sp = 0u;
-    bool hasWidth = false;
-    keel::u32 stemCount = 0u;
-    keel::f32 curX = 0.0f;
-    keel::f32 curY = 0.0f;
+    StaticArray<f32, 64> stack{};
+    usize sp = 0u;
+    bool has_width = false;
+    u32 stem_count = 0u;
+    f32 cur_x = 0.0f;
+    f32 cur_y = 0.0f;
 
-    auto emitMove = [&](keel::f32 fx, keel::f32 fy) {
-        const keel::f32 pyUp = xf.transform_y_up(fy);
-        out.move_to(xf.transform_x(fx, pyUp), -pyUp);
+    auto emit_move = [&](f32 fx, f32 fy) {
+        const f32 py_up = xf.transform_y_up(fy);
+        out.move_to(xf.transform_x(fx, py_up), -py_up);
     };
-    auto emitLine = [&](keel::f32 fx, keel::f32 fy) {
-        const keel::f32 pyUp = xf.transform_y_up(fy);
-        out.line_to(xf.transform_x(fx, pyUp), -pyUp);
+    auto emit_line = [&](f32 fx, f32 fy) {
+        const f32 py_up = xf.transform_y_up(fy);
+        out.line_to(xf.transform_x(fx, py_up), -py_up);
     };
-    auto emitCubic = [&](keel::f32 x1, keel::f32 y1, keel::f32 x2, keel::f32 y2, keel::f32 x3, keel::f32 y3) {
-        const keel::f32 py1 = xf.transform_y_up(y1);
-        const keel::f32 py2 = xf.transform_y_up(y2);
-        const keel::f32 py3 = xf.transform_y_up(y3);
-        out.cubic_to(
-            xf.transform_x(x1, py1), -py1,
-            xf.transform_x(x2, py2), -py2,
-            xf.transform_x(x3, py3), -py3,
-            flatness
-        );
+    auto emit_cubic = [&](f32 x1, f32 y1, f32 x2, f32 y2, f32 x3, f32 y3) {
+        const f32 py1 = xf.transform_y_up(y1);
+        const f32 py2 = xf.transform_y_up(y2);
+        const f32 py3 = xf.transform_y_up(y3);
+        out.cubic_to(xf.transform_x(x1, py1), -py1, xf.transform_x(x2, py2), -py2,
+                     xf.transform_x(x3, py3), -py3, flatness);
     };
 
-    auto dropLeadingWidth = [&]() {
+    auto drop_leading_width = [&]() {
         if (sp > 0u) {
-            for (keel::usize i = 1u; i < sp; ++i) {
+            for (usize i = 1u; i < sp; ++i) {
                 stack[i - 1u] = stack[i];
             }
             --sp;
         }
-        hasWidth = true;
+        has_width = true;
     };
 
-    keel::u32 safetySteps = 0u;
-    while (callDepth > 0u && safetySteps < 65536u) {
-        ++safetySteps;
-        CallFrame& frame = callStack[callDepth - 1u];
+    u32 safety_steps = 0u;
+    while (call_depth > 0u && safety_steps < 65536u) {
+        ++safety_steps;
+        CallFrame& frame = call_stack[call_depth - 1u];
         if (frame.pos >= frame.end) {
-            --callDepth;
+            --call_depth;
             continue;
         }
 
-        keel::u8 b0 = 0u;
+        u8 b0 = 0u;
         if (!read_u8(frame.pos++, b0)) break;
 
         if (b0 == 28u) {
-            keel::i16 v = 0;
+            i16 v = 0;
             if (!read_i16(frame.pos, v)) break;
             frame.pos += 2u;
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::f32>(v);
+            if (sp < stack.size()) stack[sp++] = as<f32>(v);
             continue;
         }
         if (b0 >= 32u && b0 <= 246u) {
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::f32>(keel::as<keel::i32>(b0) - 139);
+            if (sp < stack.size()) stack[sp++] = as<f32>(as<i32>(b0) - 139);
             continue;
         }
         if (b0 >= 247u && b0 <= 250u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(frame.pos++, b1)) break;
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::f32>((keel::as<keel::i32>(b0) - 247) * 256 + keel::as<keel::i32>(b1) + 108);
+            if (sp < stack.size()) {
+                stack[sp++] = as<f32>((as<i32>(b0) - 247) * 256 + as<i32>(b1) + 108);
+            }
             continue;
         }
         if (b0 >= 251u && b0 <= 254u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(frame.pos++, b1)) break;
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::f32>(-(keel::as<keel::i32>(b0) - 251) * 256 - keel::as<keel::i32>(b1) - 108);
+            if (sp < stack.size()) {
+                stack[sp++] = as<f32>(-(as<i32>(b0) - 251) * 256 - as<i32>(b1) - 108);
+            }
             continue;
         }
         if (b0 == 255u) {
-            keel::i32 v = 0;
+            i32 v = 0;
             if (!read_i32(frame.pos, v)) break;
             frame.pos += 4u;
-            if (sp < stack.size()) stack[sp++] = keel::as<keel::f32>(v) / 65536.0f;
+            if (sp < stack.size()) stack[sp++] = as<f32>(v) / 65536.0f;
             continue;
         }
 
         if (b0 == 1u || b0 == 3u || b0 == 18u || b0 == 23u) {
-            if (!hasWidth && (sp & 1u) != 0u) dropLeadingWidth();
-            hasWidth = true;
-            stemCount += keel::as<keel::u32>(sp / 2u);
+            if (!has_width && (sp & 1u) != 0u) drop_leading_width();
+            has_width = true;
+            stem_count += as<u32>(sp / 2u);
             sp = 0u;
         } else if (b0 == 19u || b0 == 20u) {
-            if (!hasWidth && (sp & 1u) != 0u) dropLeadingWidth();
-            hasWidth = true;
-            stemCount += keel::as<keel::u32>(sp / 2u);
+            if (!has_width && (sp & 1u) != 0u) drop_leading_width();
+            has_width = true;
+            stem_count += as<u32>(sp / 2u);
             sp = 0u;
-            frame.pos += (keel::as<keel::usize>(stemCount) + 7u) / 8u;
+            frame.pos += (as<usize>(stem_count) + 7u) / 8u;
         } else if (b0 == 21u) {
-            if (!hasWidth && sp > 2u) dropLeadingWidth();
-            hasWidth = true;
+            if (!has_width && sp > 2u) drop_leading_width();
+            has_width = true;
             if (sp >= 2u) {
-                curX += stack[0];
-                curY += stack[1];
-                emitMove(curX, curY);
+                cur_x += stack[0];
+                cur_y += stack[1];
+                emit_move(cur_x, cur_y);
             }
             sp = 0u;
         } else if (b0 == 22u) {
-            if (!hasWidth && sp > 1u) dropLeadingWidth();
-            hasWidth = true;
+            if (!has_width && sp > 1u) drop_leading_width();
+            has_width = true;
             if (sp >= 1u) {
-                curX += stack[0];
-                emitMove(curX, curY);
+                cur_x += stack[0];
+                emit_move(cur_x, cur_y);
             }
             sp = 0u;
         } else if (b0 == 4u) {
-            if (!hasWidth && sp > 1u) dropLeadingWidth();
-            hasWidth = true;
+            if (!has_width && sp > 1u) drop_leading_width();
+            has_width = true;
             if (sp >= 1u) {
-                curY += stack[0];
-                emitMove(curX, curY);
+                cur_y += stack[0];
+                emit_move(cur_x, cur_y);
             }
             sp = 0u;
         } else if (b0 == 5u) {
-            for (keel::usize i = 0u; i + 1u < sp; i += 2u) {
-                curX += stack[i];
-                curY += stack[i + 1u];
-                emitLine(curX, curY);
+            for (usize i = 0u; i + 1u < sp; i += 2u) {
+                cur_x += stack[i];
+                cur_y += stack[i + 1u];
+                emit_line(cur_x, cur_y);
             }
             sp = 0u;
         } else if (b0 == 6u || b0 == 7u) {
             bool horiz = (b0 == 6u);
-            for (keel::usize i = 0u; i < sp; ++i) {
-                if (horiz) curX += stack[i];
-                else curY += stack[i];
-                emitLine(curX, curY);
+            for (usize i = 0u; i < sp; ++i) {
+                if (horiz) cur_x += stack[i];
+                else cur_y += stack[i];
+                emit_line(cur_x, cur_y);
                 horiz = !horiz;
             }
             sp = 0u;
         } else if (b0 == 8u) {
-            for (keel::usize i = 0u; i + 5u < sp; i += 6u) {
-                const keel::f32 x1 = curX + stack[i];
-                const keel::f32 y1 = curY + stack[i + 1u];
-                const keel::f32 x2 = x1 + stack[i + 2u];
-                const keel::f32 y2 = y1 + stack[i + 3u];
-                const keel::f32 x3 = x2 + stack[i + 4u];
-                const keel::f32 y3 = y2 + stack[i + 5u];
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                curX = x3; curY = y3;
+            for (usize i = 0u; i + 5u < sp; i += 6u) {
+                const f32 x1 = cur_x + stack[i];
+                const f32 y1 = cur_y + stack[i + 1u];
+                const f32 x2 = x1 + stack[i + 2u];
+                const f32 y2 = y1 + stack[i + 3u];
+                const f32 x3 = x2 + stack[i + 4u];
+                const f32 y3 = y2 + stack[i + 5u];
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                cur_x = x3;
+                cur_y = y3;
             }
             sp = 0u;
         } else if (b0 == 24u) {
-            keel::usize i = 0u;
+            usize i = 0u;
             for (; i + 7u < sp; i += 6u) {
-                const keel::f32 x1 = curX + stack[i];
-                const keel::f32 y1 = curY + stack[i + 1u];
-                const keel::f32 x2 = x1 + stack[i + 2u];
-                const keel::f32 y2 = y1 + stack[i + 3u];
-                const keel::f32 x3 = x2 + stack[i + 4u];
-                const keel::f32 y3 = y2 + stack[i + 5u];
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                curX = x3; curY = y3;
+                const f32 x1 = cur_x + stack[i];
+                const f32 y1 = cur_y + stack[i + 1u];
+                const f32 x2 = x1 + stack[i + 2u];
+                const f32 y2 = y1 + stack[i + 3u];
+                const f32 x3 = x2 + stack[i + 4u];
+                const f32 y3 = y2 + stack[i + 5u];
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                cur_x = x3;
+                cur_y = y3;
             }
             if (i + 1u < sp) {
-                curX += stack[i];
-                curY += stack[i + 1u];
-                emitLine(curX, curY);
+                cur_x += stack[i];
+                cur_y += stack[i + 1u];
+                emit_line(cur_x, cur_y);
             }
             sp = 0u;
         } else if (b0 == 25u) {
-            keel::usize i = 0u;
+            usize i = 0u;
             for (; i + 7u < sp; i += 2u) {
-                curX += stack[i];
-                curY += stack[i + 1u];
-                emitLine(curX, curY);
+                cur_x += stack[i];
+                cur_y += stack[i + 1u];
+                emit_line(cur_x, cur_y);
             }
             if (i + 5u < sp) {
-                const keel::f32 x1 = curX + stack[i];
-                const keel::f32 y1 = curY + stack[i + 1u];
-                const keel::f32 x2 = x1 + stack[i + 2u];
-                const keel::f32 y2 = y1 + stack[i + 3u];
-                const keel::f32 x3 = x2 + stack[i + 4u];
-                const keel::f32 y3 = y2 + stack[i + 5u];
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                curX = x3; curY = y3;
+                const f32 x1 = cur_x + stack[i];
+                const f32 y1 = cur_y + stack[i + 1u];
+                const f32 x2 = x1 + stack[i + 2u];
+                const f32 y2 = y1 + stack[i + 3u];
+                const f32 x3 = x2 + stack[i + 4u];
+                const f32 y3 = y2 + stack[i + 5u];
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                cur_x = x3;
+                cur_y = y3;
             }
             sp = 0u;
         } else if (b0 == 26u) {
-            keel::usize i = 0u;
-            keel::f32 dx1 = 0.0f;
+            usize i = 0u;
+            f32 dx1 = 0.0f;
             if ((sp & 1u) != 0u && sp >= 1u) dx1 = stack[i++];
             for (; i + 3u < sp; i += 4u) {
-                const keel::f32 x1 = curX + dx1;
-                const keel::f32 y1 = curY + stack[i];
-                const keel::f32 x2 = x1 + stack[i + 1u];
-                const keel::f32 y2 = y1 + stack[i + 2u];
-                const keel::f32 x3 = x2;
-                const keel::f32 y3 = y2 + stack[i + 3u];
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                curX = x3; curY = y3;
+                const f32 x1 = cur_x + dx1;
+                const f32 y1 = cur_y + stack[i];
+                const f32 x2 = x1 + stack[i + 1u];
+                const f32 y2 = y1 + stack[i + 2u];
+                const f32 x3 = x2;
+                const f32 y3 = y2 + stack[i + 3u];
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                cur_x = x3;
+                cur_y = y3;
                 dx1 = 0.0f;
             }
             sp = 0u;
         } else if (b0 == 27u) {
-            keel::usize i = 0u;
-            keel::f32 dy1 = 0.0f;
+            usize i = 0u;
+            f32 dy1 = 0.0f;
             if ((sp & 1u) != 0u && sp >= 1u) dy1 = stack[i++];
             for (; i + 3u < sp; i += 4u) {
-                const keel::f32 x1 = curX + stack[i];
-                const keel::f32 y1 = curY + dy1;
-                const keel::f32 x2 = x1 + stack[i + 1u];
-                const keel::f32 y2 = y1 + stack[i + 2u];
-                const keel::f32 x3 = x2 + stack[i + 3u];
-                const keel::f32 y3 = y2;
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                curX = x3; curY = y3;
+                const f32 x1 = cur_x + stack[i];
+                const f32 y1 = cur_y + dy1;
+                const f32 x2 = x1 + stack[i + 1u];
+                const f32 y2 = y1 + stack[i + 2u];
+                const f32 x3 = x2 + stack[i + 3u];
+                const f32 y3 = y2;
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                cur_x = x3;
+                cur_y = y3;
                 dy1 = 0.0f;
             }
             sp = 0u;
         } else if (b0 == 30u || b0 == 31u) {
-            bool vertFirst = (b0 == 30u);
-            keel::usize i = 0u;
+            bool vert_first = (b0 == 30u);
+            usize i = 0u;
             while (i + 3u < sp) {
-                const keel::usize rem = sp - i;
-                const keel::f32 extra = (rem == 5u) ? stack[i + 4u] : 0.0f;
-                keel::f32 x1 = curX, y1 = curY, x2 = 0.0f, y2 = 0.0f, x3 = 0.0f, y3 = 0.0f;
-                if (vertFirst) {
+                const usize rem = sp - i;
+                const f32 extra = (rem == 5u) ? stack[i + 4u] : 0.0f;
+                f32 x1 = cur_x, y1 = cur_y, x2 = 0.0f, y2 = 0.0f, x3 = 0.0f, y3 = 0.0f;
+                if (vert_first) {
                     y1 += stack[i];
                     x2 = x1 + stack[i + 1u];
                     y2 = y1 + stack[i + 2u];
@@ -3467,77 +3522,83 @@ bool FontFace::extract_cff_glyph_outline(
                     x3 = x2 + extra;
                     y3 = y2 + stack[i + 3u];
                 }
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                curX = x3; curY = y3;
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                cur_x = x3;
+                cur_y = y3;
                 i += (rem == 5u) ? 5u : 4u;
-                vertFirst = !vertFirst;
+                vert_first = !vert_first;
             }
             sp = 0u;
         } else if (b0 == 10u || b0 == 29u) {
-            if (sp >= 1u && callDepth < callStack.size()) {
-                const CffIndex& tbl = (b0 == 10u) ? *localSubrs : m_cffGlobalSubrs;
-                const keel::i32 idx = keel::round_i32(stack[--sp]) + cff_subr_bias(tbl.count);
-                if (idx >= 0 && keel::as<keel::u32>(idx) < tbl.count) {
-                    keel::u32 sOff = 0u, sLen = 0u;
-                    if (get_cff_index_item(tbl, keel::as<keel::u32>(idx), sOff, sLen)) {
-                        callStack[callDepth++] = CallFrame{sOff, keel::as<keel::usize>(sOff) + keel::as<keel::usize>(sLen)};
+            if (sp >= 1u && call_depth < call_stack.size()) {
+                const CffIndex& tbl = (b0 == 10u) ? *local_subrs : m_cff_global_subrs;
+                const i32 idx = round_i32(stack[--sp]) + cff_subr_bias(tbl.count);
+                if (idx >= 0 && as<u32>(idx) < tbl.count) {
+                    u32 s_off = 0u, s_len = 0u;
+                    if (get_cff_index_item(tbl, as<u32>(idx), s_off, s_len)) {
+                        call_stack[call_depth++] =
+                            CallFrame{s_off, as<usize>(s_off) + as<usize>(s_len)};
                     }
                 }
             }
         } else if (b0 == 11u) {
-            if (callDepth > 0u) --callDepth;
+            if (call_depth > 0u) --call_depth;
         } else if (b0 == 14u) {
             out.close_contour();
             break;
         } else if (b0 == 12u) {
-            keel::u8 b1 = 0u;
+            u8 b1 = 0u;
             if (!read_u8(frame.pos++, b1)) break;
             if (b1 == 34u && sp >= 7u) {
-                const keel::f32 x1 = curX + stack[0], y1 = curY;
-                const keel::f32 x2 = x1 + stack[1], y2 = y1 + stack[2];
-                const keel::f32 x3 = x2 + stack[3], y3 = y2;
-                const keel::f32 x4 = x3 + stack[4], y4 = y3;
-                const keel::f32 x5 = x4 + stack[5], y5 = curY;
-                const keel::f32 x6 = x5 + stack[6], y6 = curY;
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                emitCubic(x4, y4, x5, y5, x6, y6);
-                curX = x6; curY = y6;
+                const f32 x1 = cur_x + stack[0], y1 = cur_y;
+                const f32 x2 = x1 + stack[1], y2 = y1 + stack[2];
+                const f32 x3 = x2 + stack[3], y3 = y2;
+                const f32 x4 = x3 + stack[4], y4 = y3;
+                const f32 x5 = x4 + stack[5], y5 = cur_y;
+                const f32 x6 = x5 + stack[6], y6 = cur_y;
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                emit_cubic(x4, y4, x5, y5, x6, y6);
+                cur_x = x6;
+                cur_y = y6;
                 sp = 0u;
             } else if (b1 == 35u && sp >= 13u) {
-                const keel::f32 x1 = curX + stack[0], y1 = curY + stack[1];
-                const keel::f32 x2 = x1 + stack[2], y2 = y1 + stack[3];
-                const keel::f32 x3 = x2 + stack[4], y3 = y2 + stack[5];
-                const keel::f32 x4 = x3 + stack[6], y4 = y3 + stack[7];
-                const keel::f32 x5 = x4 + stack[8], y5 = y4 + stack[9];
-                const keel::f32 x6 = x5 + stack[10], y6 = y5 + stack[11];
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                emitCubic(x4, y4, x5, y5, x6, y6);
-                curX = x6; curY = y6;
+                const f32 x1 = cur_x + stack[0], y1 = cur_y + stack[1];
+                const f32 x2 = x1 + stack[2], y2 = y1 + stack[3];
+                const f32 x3 = x2 + stack[4], y3 = y2 + stack[5];
+                const f32 x4 = x3 + stack[6], y4 = y3 + stack[7];
+                const f32 x5 = x4 + stack[8], y5 = y4 + stack[9];
+                const f32 x6 = x5 + stack[10], y6 = y5 + stack[11];
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                emit_cubic(x4, y4, x5, y5, x6, y6);
+                cur_x = x6;
+                cur_y = y6;
                 sp = 0u;
             } else if (b1 == 36u && sp >= 9u) {
-                const keel::f32 x1 = curX + stack[0], y1 = curY + stack[1];
-                const keel::f32 x2 = x1 + stack[2], y2 = y1 + stack[3];
-                const keel::f32 x3 = x2 + stack[4], y3 = y2;
-                const keel::f32 x4 = x3 + stack[5], y4 = y3;
-                const keel::f32 x5 = x4 + stack[6], y5 = y4 + stack[7];
-                const keel::f32 x6 = x5 + stack[8], y6 = curY;
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                emitCubic(x4, y4, x5, y5, x6, y6);
-                curX = x6; curY = y6;
+                const f32 x1 = cur_x + stack[0], y1 = cur_y + stack[1];
+                const f32 x2 = x1 + stack[2], y2 = y1 + stack[3];
+                const f32 x3 = x2 + stack[4], y3 = y2;
+                const f32 x4 = x3 + stack[5], y4 = y3;
+                const f32 x5 = x4 + stack[6], y5 = y4 + stack[7];
+                const f32 x6 = x5 + stack[8], y6 = cur_y;
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                emit_cubic(x4, y4, x5, y5, x6, y6);
+                cur_x = x6;
+                cur_y = y6;
                 sp = 0u;
             } else if (b1 == 37u && sp >= 11u) {
-                const keel::f32 x1 = curX + stack[0], y1 = curY + stack[1];
-                const keel::f32 x2 = x1 + stack[2], y2 = y1 + stack[3];
-                const keel::f32 x3 = x2 + stack[4], y3 = y2 + stack[5];
-                const keel::f32 x4 = x3 + stack[6], y4 = y3 + stack[7];
-                const keel::f32 x5 = x4 + stack[8], y5 = y4 + stack[9];
-                const keel::f32 dx = x5 - curX;
-                const keel::f32 dy = y5 - curY;
-                const keel::f32 x6 = (keel::abs(dx) > keel::abs(dy)) ? (x5 + stack[10]) : curX;
-                const keel::f32 y6 = (keel::abs(dx) > keel::abs(dy)) ? curY : (y5 + stack[10]);
-                emitCubic(x1, y1, x2, y2, x3, y3);
-                emitCubic(x4, y4, x5, y5, x6, y6);
-                curX = x6; curY = y6;
+                const f32 x1 = cur_x + stack[0], y1 = cur_y + stack[1];
+                const f32 x2 = x1 + stack[2], y2 = y1 + stack[3];
+                const f32 x3 = x2 + stack[4], y3 = y2 + stack[5];
+                const f32 x4 = x3 + stack[6], y4 = y3 + stack[7];
+                const f32 x5 = x4 + stack[8], y5 = y4 + stack[9];
+                const f32 dx = x5 - cur_x;
+                const f32 dy = y5 - cur_y;
+                const f32 x6 = (abs(dx) > abs(dy)) ? (x5 + stack[10]) : cur_x;
+                const f32 y6 = (abs(dx) > abs(dy)) ? cur_y : (y5 + stack[10]);
+                emit_cubic(x1, y1, x2, y2, x3, y3);
+                emit_cubic(x4, y4, x5, y5, x6, y6);
+                cur_x = x6;
+                cur_y = y6;
                 sp = 0u;
             } else {
                 sp = 0u;
@@ -3551,84 +3612,77 @@ bool FontFace::extract_cff_glyph_outline(
     return true;
 }
 
-void FontFace::compute_glyph_units_bbox(keel::u32 glyphIndex, keel::i16& outYMin, keel::i16& outYMax) const noexcept {
-    outYMin = 0;
-    outYMax = 0;
-    if (!m_isCff) {
-        keel::u32 gOff = 0u, gLen = 0u;
-        if (get_glyph_byte_range(glyphIndex, gOff, gLen) && gLen >= 10u) {
-            (void)read_i16(keel::as<keel::usize>(gOff) + 4u, outYMin);
-            (void)read_i16(keel::as<keel::usize>(gOff) + 8u, outYMax);
+void FontFace::compute_glyph_units_bbox(u32 glyph_index, i16& out_y_min, i16& out_y_max) const {
+    out_y_min = 0;
+    out_y_max = 0;
+    if (!m_is_cff) {
+        u32 g_off = 0u, g_len = 0u;
+        if (get_glyph_byte_range(glyph_index, g_off, g_len) && g_len >= 10u) {
+            (void)read_i16(as<usize>(g_off) + 4u, out_y_min);
+            (void)read_i16(as<usize>(g_off) + 8u, out_y_max);
         }
         return;
     }
 
     Transform2D xf{};
-    xf.scaleX = 1.0f;
+    xf.scale_x = 1.0f;
     xf.hint.enabled = false;
     xf.hint.scale = 1.0f;
-    keel::Array<RasterScratch::Segment> segs;
+    Array<RasterScratch::Segment> segs(m_alloc);
     OutlineBuilder ob{};
     ob.segments = &segs;
-    if (extract_cff_glyph_outline(glyphIndex, xf, 2.0f, ob) && !segs.empty()) {
-        keel::f32 minY = 1.0e9f;
-        keel::f32 maxY = -1.0e9f;
-        for (keel::usize i = 0u; i < segs.size(); ++i) {
-            const keel::f32 y0 = -segs[i].y0;
-            const keel::f32 y1 = -segs[i].y1;
-            minY = keel::min(minY, keel::min(y0, y1));
-            maxY = keel::max(maxY, keel::max(y0, y1));
+    if (extract_cff_glyph_outline(glyph_index, xf, 2.0f, ob) && !segs.empty()) {
+        f32 min_y = 1.0e9f;
+        f32 max_y = -1.0e9f;
+        for (usize i = 0u; i < segs.size(); ++i) {
+            const f32 y0 = -segs[i].y0;
+            const f32 y1 = -segs[i].y1;
+            min_y = min(min_y, min(y0, y1));
+            max_y = max(max_y, max(y0, y1));
         }
-        outYMin = keel::as<keel::i16>(keel::round_i32(minY));
-        outYMax = keel::as<keel::i16>(keel::round_i32(maxY));
+        out_y_min = as<i16>(round_i32(min_y));
+        out_y_max = as<i16>(round_i32(max_y));
     }
 }
 
-FontFace::Transform2D FontFace::make_transform(
-    keel::f32 fontSizePx,
-    const RasterOptions& opts
-) const noexcept {
-    const keel::f32 scale = fontSizePx / keel::as<keel::f32>(m_unitsPerEm);
-    const keel::f32 xMul = opts.subpixel ? 3.0f : 1.0f;
+FontFace::Transform2D FontFace::make_transform(f32 font_size_px,
+                                               const RasterOptions& opts) const noexcept {
+    const f32 scale = font_size_px / as<f32>(m_units_per_em);
+    const f32 x_mul = opts.subpixel ? 3.0f : 1.0f;
     // In LCD 3x mode, align phases directly to the physical 1/3-pixel subpixel grid (0, 1, 2 subpixels).
     // In Grayscale mode, use 1/4-pixel phases (0.00, 0.25, 0.50, 0.75 px).
-    const keel::f32 phasePx = (opts.hinting != Hinting::Normal)
-        ? (opts.subpixel
-            ? (keel::as<keel::f32>(opts.subpixelPhase % 3u) / 3.0f)
-            : (keel::as<keel::f32>(opts.subpixelPhase & 0x03u) * 0.25f))
-        : 0.0f;
+    const f32 phase_px = (opts.hinting != Hinting::Normal)
+                             ? (opts.subpixel ? (as<f32>(opts.subpixel_phase % 3u) / 3.0f)
+                                              : (as<f32>(opts.subpixel_phase & 0x03u) * 0.25f))
+                             : 0.0f;
 
     Transform2D xf{};
-    xf.scaleX = scale * xMul;
-    xf.italicShear = opts.syntheticItalic ? (0.18f * xMul) : 0.0f;
-    xf.shiftX = phasePx * xMul;
-    if (opts.syntheticBold && !m_isCff && m_unitsPerEm > 0u) {
-        const keel::f32 em = keel::as<keel::f32>(m_unitsPerEm);
-        xf.emboldenX = em * 0.020f;
-        xf.emboldenY = em * 0.014f;
+    xf.scale_x = scale * x_mul;
+    xf.italic_shear = opts.synthetic_italic ? (0.18f * x_mul) : 0.0f;
+    xf.shift_x = phase_px * x_mul;
+    if (opts.synthetic_bold && !m_is_cff && m_units_per_em > 0u) {
+        const f32 em = as<f32>(m_units_per_em);
+        xf.embolden_x = em * 0.020f;
+        xf.embolden_y = em * 0.014f;
     }
     xf.hint.scale = scale;
-    xf.hint.xMul = xMul;
-    xf.hint.enabled = (opts.hinting != Hinting::None) && (m_xHeight > 0) && (m_capHeight > m_xHeight);
-    xf.hint.snapStems = xf.hint.enabled && (fontSizePx <= 32.0f);
-    xf.hint.snapVerticalStems = xf.hint.enabled && (opts.hinting == Hinting::Normal) &&
-                                !opts.syntheticItalic && !m_isItalic && (fontSizePx <= 15.5f);
+    xf.hint.x_mul = x_mul;
+    xf.hint.enabled =
+        (opts.hinting != Hinting::None) && (m_x_height > 0) && (m_cap_height > m_x_height);
+    xf.hint.snap_stems = xf.hint.enabled && (font_size_px <= 32.0f);
+    xf.hint.snap_vertical_stems = xf.hint.enabled && (opts.hinting == Hinting::Normal) &&
+                                  !opts.synthetic_italic && !m_is_italic && (font_size_px <= 15.5f);
     if (xf.hint.enabled) {
-        // When outline emboldening is active, contours grow by +2*emboldenY above baseline
-        // (since baseline is locked at y=0 by the +emboldenY shift). Track the emboldened
-        // x-height and cap-height so blue-zone snapping aligns Bold tops cleanly to pixel rows!
-        const keel::f32 boldTopBoost = 2.0f * xf.emboldenY;
-        xf.hint.descenderUnits = keel::as<keel::f32>(m_descenderBlue);
-        xf.hint.xHeightUnits = keel::as<keel::f32>(m_xHeight) + boldTopBoost;
-        xf.hint.capHeightUnits = keel::as<keel::f32>(m_capHeight) + boldTopBoost;
-        xf.hint.descenderPx = (m_descenderBlue < 0) ? -keel::max(1.0f, keel::round(-xf.hint.descenderUnits * scale)) : 0.0f;
-        xf.hint.xHeightPx = keel::max(1.0f, keel::round(xf.hint.xHeightUnits * scale));
-        xf.hint.capHeightPx = keel::max(xf.hint.xHeightPx + 1.0f, keel::round(xf.hint.capHeightUnits * scale));
-        // Do not hard-clamp Bezier control points onto blue zones: clamping outer arch vertices
-        // while leaving inner bowl vertices unmoved shaves off rounded tops ('e','s','c','o','S'),
-        // flattens ascenders ('h','k','b','d'), and thins 'i'/'j' dots. Smooth piecewise linear
-        // blue-zone mapping already aligns baselines, x-heights, and cap-heights cleanly.
-        xf.hint.overshootClampUnits = 0.0f;
+        const f32 bold_top_boost = 2.0f * xf.embolden_y;
+        xf.hint.descender_units = as<f32>(m_descender_blue);
+        xf.hint.x_height_units = as<f32>(m_x_height) + bold_top_boost;
+        xf.hint.cap_height_units = as<f32>(m_cap_height) + bold_top_boost;
+        xf.hint.descender_px =
+            (m_descender_blue < 0) ? -max(1.0f, round(-xf.hint.descender_units * scale)) : 0.0f;
+        xf.hint.x_height_px = max(1.0f, round(xf.hint.x_height_units * scale));
+        xf.hint.cap_height_px =
+            max(xf.hint.x_height_px + 1.0f, round(xf.hint.cap_height_units * scale));
+        xf.hint.overshoot_clamp_units = 0.0f;
     }
     return xf;
 }
@@ -3637,215 +3691,231 @@ FontFace::Transform2D FontFace::make_transform(
 // Vector Outline Extraction API
 // ==============================================================================
 
-bool FontFace::extract_outline(
-    keel::u32 glyphIndex,
-    keel::f32 fontSizePx,
-    const RasterOptions& opts,
-    const OutlineSink& sink,
-    RasterScratch* scratch
-) const {
-    if (!m_valid || fontSizePx <= 0.0f) {
-        return false;
+Error FontFace::extract_outline(u32 glyph_index, f32 font_size_px, const RasterOptions& opts,
+                                const OutlineSink& sink, RasterScratch* scratch) const {
+    if (!m_valid || !(font_size_px > 0.0f) || m_units_per_em == 0u ||
+        glyph_index >= m_num_glyphs) {
+        return Error{ErrorCode::InvalidArgument};
     }
 
-    RasterScratch localScratch;
-    RasterScratch& sc = scratch ? *scratch : localScratch;
+    RasterScratch local_scratch(m_alloc);
+    RasterScratch& sc = scratch ? *scratch : local_scratch;
 
-    RasterOptions vecOpts = opts;
-    vecOpts.subpixel = false; // Vector outlines are always emitted in 1x pixel space
-    const Transform2D xf = make_transform(fontSizePx, vecOpts);
+    RasterOptions vec_opts = opts;
+    vec_opts.subpixel = false; // Vector outlines are always emitted in 1x pixel space
+    const Transform2D xf = make_transform(font_size_px, vec_opts);
 
     OutlineBuilder ob{};
     ob.sink = &sink;
-    return m_isCff
-        ? extract_cff_glyph_outline(glyphIndex, xf, 0.14f, ob)
-        : extract_ttf_glyph_outline(glyphIndex, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, xf, 0.14f, 0u, ob, sc);
+    const bool ok =
+        m_is_cff ? extract_cff_glyph_outline(glyph_index, xf, 0.14f, ob)
+                 : extract_ttf_glyph_outline(glyph_index, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, xf,
+                                             0.14f, 0u, ob, sc);
+    if (!ok) {
+        return Error{ErrorCode::InvalidData};
+    }
+    return Error::ok();
 }
 
 // ==============================================================================
 // Top-Level Glyph Rasterization (Grayscale & 5-Tap LCD Subpixel, Zero-Alloc Hot Path)
 // ==============================================================================
 
-bool FontFace::rasterize(
-    keel::u32 glyphIndex,
-    keel::f32 fontSizePx,
-    const RasterOptions& opts,
-    GlyphBitmap& out,
-    RasterScratch* scratch
-) const {
-    out = GlyphBitmap{};
-    out.isSubpixel = opts.subpixel;
+Error FontFace::rasterize(u32 glyph_index, f32 font_size_px, const RasterOptions& opts,
+                          GlyphBitmap& out, RasterScratch* scratch) const {
+    if (out.pixels.capacity() == 0u && out.pixels.allocator() == default_allocator() &&
+        m_alloc != nullptr) {
+        out.pixels = Array<u8>(m_alloc);
+    } else {
+        out.pixels.clear();
+    }
+    out.width = 0u;
+    out.height = 0u;
+    out.stride_bytes = 0u;
+    out.bearing_x = 0;
+    out.bearing_y = 0;
+    out.advance_px = 0.0f;
+    out.is_subpixel = opts.subpixel;
     out.empty = true;
 
-    if (!m_valid || fontSizePx <= 0.0f) {
-        return false;
+    if (!m_valid || !(font_size_px > 0.0f) || m_units_per_em == 0u ||
+        glyph_index >= m_num_glyphs) {
+        return Error{ErrorCode::InvalidArgument};
     }
 
-    RasterScratch localScratch;
-    RasterScratch& sc = scratch ? *scratch : localScratch;
+    RasterScratch local_scratch(m_alloc);
+    RasterScratch& sc = scratch ? *scratch : local_scratch;
     sc.segments.clear();
 
-    const keel::f32 scale = fontSizePx / keel::as<keel::f32>(m_unitsPerEm);
-    keel::f32 advPx = advance_width_px(glyphIndex, fontSizePx, opts.hinting, opts.syntheticBold);
+    const f32 scale = font_size_px / as<f32>(m_units_per_em);
+    f32 adv_px = advance_width_px(glyph_index, font_size_px, opts.hinting, opts.synthetic_bold);
 
-    const keel::f32 xMul = opts.subpixel ? 3.0f : 1.0f;
-    const Transform2D xf = make_transform(fontSizePx, opts);
+    const f32 x_mul = opts.subpixel ? 3.0f : 1.0f;
+    const Transform2D xf = make_transform(font_size_px, opts);
 
     OutlineBuilder ob{};
     ob.segments = &sc.segments;
-    const keel::f32 flatness = opts.subpixel ? 0.12f : 0.14f;
-    const bool ok = m_isCff
-        ? extract_cff_glyph_outline(glyphIndex, xf, flatness, ob)
-        : extract_ttf_glyph_outline(glyphIndex, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, xf, flatness, 0u, ob, sc);
+    const f32 flatness = opts.subpixel ? 0.12f : 0.14f;
+    const bool ok =
+        m_is_cff ? extract_cff_glyph_outline(glyph_index, xf, flatness, ob)
+                 : extract_ttf_glyph_outline(glyph_index, 1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, xf,
+                                             flatness, 0u, ob, sc);
+    if (!ok) {
+        return Error{ErrorCode::InvalidData};
+    }
 
-    // If variable TTF has no `HVAR`, fold phantom point advance delta from `gvar` into `advPx`
-    if (ok && !m_isCff && m_hasActiveVariation && m_hvarIvsOffset == 0u && m_gvarOffset != 0u && sc.varDeltaX.size() >= 2u) {
-        const keel::usize n = sc.varDeltaX.size();
-        const keel::f32 phantomAdvDelta = sc.varDeltaX[n - 3u] - sc.varDeltaX[n - 4u];
-        if (keel::abs(phantomAdvDelta) > 1.0e-4f) {
-            const keel::f32 baseAdvUnits = keel::as<keel::f32>(advance_width_units(glyphIndex)) + phantomAdvDelta;
-            advPx = keel::max(0.0f, baseAdvUnits * scale);
-            if (opts.hinting == Hinting::Normal) advPx = keel::round(advPx);
-            if (opts.syntheticBold) {
-                if (!m_isCff) {
-                    advPx += fontSizePx * 0.042f;
+    // If variable TTF has no `HVAR`, fold phantom point advance delta from `gvar` into `adv_px`
+    if (!m_is_cff && m_has_active_variation && m_hvar_ivs_offset == 0u && m_gvar_offset != 0u &&
+        sc.var_delta_x.size() >= 4u) {
+        const usize n = sc.var_delta_x.size();
+        const f32 phantom_adv_delta = sc.var_delta_x[n - 3u] - sc.var_delta_x[n - 4u];
+        if (abs(phantom_adv_delta) > 1.0e-4f) {
+            const f32 base_adv_units =
+                as<f32>(advance_width_units(glyph_index)) + phantom_adv_delta;
+            adv_px = max(0.0f, base_adv_units * scale);
+            if (opts.hinting == Hinting::Normal) adv_px = round(adv_px);
+            if (opts.synthetic_bold) {
+                if (!m_is_cff) {
+                    adv_px += font_size_px * 0.042f;
                 } else {
-                    advPx += keel::clamp(fontSizePx / 22.0f, 0.45f, 2.2f) * 0.85f;
+                    adv_px += clamp(font_size_px / 22.0f, 0.45f, 2.2f) * 0.85f;
                 }
             }
         }
     }
-    out.advancePx = advPx;
+    out.advance_px = adv_px;
 
-    if (!ok || sc.segments.empty()) {
-        return true;
+    if (sc.segments.empty()) {
+        return Error::ok();
     }
 
-    keel::f32 minX = 1.0e9f, maxX = -1.0e9f;
-    keel::f32 minY = 1.0e9f, maxY = -1.0e9f;
-    for (keel::usize i = 0u; i < sc.segments.size(); ++i) {
+    f32 min_x = 1.0e9f, max_x = -1.0e9f;
+    f32 min_y = 1.0e9f, max_y = -1.0e9f;
+    for (usize i = 0u; i < sc.segments.size(); ++i) {
         const auto& s = sc.segments[i];
-        minX = keel::min(minX, keel::min(s.x0, s.x1));
-        maxX = keel::max(maxX, keel::max(s.x0, s.x1));
-        minY = keel::min(minY, keel::min(s.y0, s.y1));
-        maxY = keel::max(maxY, keel::max(s.y0, s.y1));
+        min_x = min(min_x, min(s.x0, s.x1));
+        max_x = max(max_x, max(s.x0, s.x1));
+        min_y = min(min_y, min(s.y0, s.y1));
+        max_y = max(max_y, max(s.y0, s.y1));
     }
 
-    if (maxX <= minX || maxY <= minY) {
-        return true;
+    if (max_x <= min_x || max_y <= min_y) {
+        return Error::ok();
     }
 
-    const bool bitmapBold = opts.syntheticBold && m_isCff;
-    const keel::f32 boldRadiusPx = bitmapBold ? keel::clamp(fontSizePx / 22.0f, 0.45f, 2.2f) : 0.0f;
-    const keel::f32 boldRadiusY = bitmapBold ? keel::clamp((fontSizePx - 22.0f) / 60.0f, 0.0f, 0.75f) : 0.0f;
-    const keel::f32 boldPadRight = boldRadiusPx * xMul;
-    const keel::f32 boldPadTop = boldRadiusY;
-    const keel::f32 lcdPad = opts.subpixel ? 2.0f : 0.0f;
+    const bool bitmap_bold = opts.synthetic_bold && m_is_cff;
+    const f32 bold_radius_px = bitmap_bold ? clamp(font_size_px / 22.0f, 0.45f, 2.2f) : 0.0f;
+    const f32 bold_radius_y =
+        bitmap_bold ? clamp((font_size_px - 22.0f) / 60.0f, 0.0f, 0.75f) : 0.0f;
+    const f32 bold_pad_right = bold_radius_px * x_mul;
+    const f32 bold_pad_top = bold_radius_y;
+    const f32 lcd_pad = opts.subpixel ? 2.0f : 0.0f;
 
-    keel::i32 minPixX = 0, maxPixX = 0;
+    i32 min_pix_x = 0, max_pix_x = 0;
     if (opts.subpixel) {
-        minPixX = keel::floor_i32((minX - lcdPad) / 3.0f);
-        maxPixX = keel::ceil_i32((maxX + boldPadRight + lcdPad) / 3.0f);
+        min_pix_x = floor_i32((min_x - lcd_pad) / 3.0f);
+        max_pix_x = ceil_i32((max_x + bold_pad_right + lcd_pad) / 3.0f);
     } else {
-        minPixX = keel::floor_i32(minX);
-        maxPixX = keel::ceil_i32(maxX + boldPadRight);
+        min_pix_x = floor_i32(min_x);
+        max_pix_x = ceil_i32(max_x + bold_pad_right);
     }
-    const keel::i32 minPixY = keel::floor_i32(minY - boldPadTop);
-    const keel::i32 maxPixY = keel::ceil_i32(maxY);
+    const i32 min_pix_y = floor_i32(min_y - bold_pad_top);
+    const i32 max_pix_y = ceil_i32(max_y);
 
-    const keel::i32 pixelW = maxPixX - minPixX;
-    const keel::i32 pixelH = maxPixY - minPixY;
-    if (pixelW <= 0 || pixelH <= 0 || pixelW > 1024 || pixelH > 1024) {
-        return true;
+    const i32 pixel_w = max_pix_x - min_pix_x;
+    const i32 pixel_h = max_pix_y - min_pix_y;
+    if (pixel_w <= 0 || pixel_h <= 0 || pixel_w > 1024 || pixel_h > 1024) {
+        return Error::ok();
     }
 
-    const keel::u32 bufW = keel::as<keel::u32>(pixelW) * (opts.subpixel ? 3u : 1u);
-    const keel::u32 bufH = keel::as<keel::u32>(pixelH);
-    const keel::u32 deltaStride = bufW + 1u;
+    const u32 buf_w = as<u32>(pixel_w) * (opts.subpixel ? 3u : 1u);
+    const u32 buf_h = as<u32>(pixel_h);
+    const u32 delta_stride = buf_w + 1u;
 
-    const keel::usize deltaCount = keel::as<keel::usize>(deltaStride) * keel::as<keel::usize>(bufH);
-    sc.deltaBuf.assign(deltaCount, 0.0f);
-    const keel::f32 originX = keel::as<keel::f32>(minPixX) * xMul;
-    const keel::f32 originY = keel::as<keel::f32>(minPixY);
+    const usize delta_count = as<usize>(delta_stride) * as<usize>(buf_h);
+    sc.delta_buf.assign(delta_count, 0.0f);
+    const f32 origin_x = as<f32>(min_pix_x) * x_mul;
+    const f32 origin_y = as<f32>(min_pix_y);
 
-    for (keel::usize i = 0u; i < sc.segments.size(); ++i) {
+    for (usize i = 0u; i < sc.segments.size(); ++i) {
         const auto& s = sc.segments[i];
-        rasterize_edge(
-            sc.deltaBuf.data(),
-            bufW,
-            bufH,
-            deltaStride,
-            s.x0 - originX,
-            s.y0 - originY,
-            s.x1 - originX,
-            s.y1 - originY
-        );
+        rasterize_edge(sc.delta_buf.data(), buf_w, buf_h, delta_stride, s.x0 - origin_x,
+                       s.y0 - origin_y, s.x1 - origin_x, s.y1 - origin_y);
     }
 
-    const keel::usize covCount = keel::as<keel::usize>(bufW) * keel::as<keel::usize>(bufH);
-    sc.coverageBuf.resize(covCount);
-    for (keel::u32 y = 0u; y < bufH; ++y) {
-        const keel::f32* dRow = sc.deltaBuf.data() + keel::as<keel::usize>(y) * keel::as<keel::usize>(deltaStride);
-        keel::f32* cRow = sc.coverageBuf.data() + keel::as<keel::usize>(y) * keel::as<keel::usize>(bufW);
-        keel::f32 acc = 0.0f;
-        for (keel::u32 x = 0u; x < bufW; ++x) {
-            acc += dRow[x];
-            cRow[x] = keel::clamp(keel::abs(acc), 0.0f, 1.0f);
+    const usize cov_count = as<usize>(buf_w) * as<usize>(buf_h);
+    sc.coverage_buf.resize(cov_count);
+    for (u32 y = 0u; y < buf_h; ++y) {
+        const f32* d_row = sc.delta_buf.data() + as<usize>(y) * as<usize>(delta_stride);
+        f32* c_row = sc.coverage_buf.data() + as<usize>(y) * as<usize>(buf_w);
+        f32 acc = 0.0f;
+        for (u32 x = 0u; x < buf_w; ++x) {
+            acc += d_row[x];
+            c_row[x] = clamp(abs(acc), 0.0f, 1.0f);
         }
     }
 
-    if (bitmapBold) {
-        apply_synthetic_bold_dilation(sc.coverageBuf, sc.boldRowScratch, bufW, bufH, boldRadiusPx * xMul, boldRadiusY);
+    if (bitmap_bold) {
+        apply_synthetic_bold_dilation(sc.coverage_buf, sc.bold_row_scratch, buf_w, buf_h,
+                                      bold_radius_px * x_mul, bold_radius_y);
     }
 
-    const keel::u32 rowBytes = opts.subpixel ? (keel::as<keel::u32>(pixelW) * 3u) : keel::as<keel::u32>(pixelW);
-    out.width = keel::as<keel::u16>(pixelW);
-    out.height = keel::as<keel::u16>(pixelH);
-    out.strideBytes = keel::as<keel::u16>(rowBytes);
-    out.bearingX = keel::as<keel::i16>(minPixX);
-    out.bearingY = keel::as<keel::i16>(-minPixY);
-    out.isSubpixel = opts.subpixel;
+    const u32 row_bytes = opts.subpixel ? (as<u32>(pixel_w) * 3u) : as<u32>(pixel_w);
+    out.width = as<u16>(pixel_w);
+    out.height = as<u16>(pixel_h);
+    out.stride_bytes = as<u16>(row_bytes);
+    out.bearing_x = as<i16>(min_pix_x);
+    out.bearing_y = as<i16>(-min_pix_y);
+    out.is_subpixel = opts.subpixel;
     out.empty = false;
-    out.pixels.resize(keel::as<keel::usize>(rowBytes) * keel::as<keel::usize>(bufH));
+    out.pixels.resize(as<usize>(row_bytes) * as<usize>(buf_h));
 
     if (opts.subpixel) {
         // FreeType FT_LCD_FILTER_DEFAULT (Gibson 5-tap balanced FIR) + DirectWrite ClearType
         // intra-pixel chroma softening to prevent orange/cyan fringes on dark UIs and colored code
         // while preserving 3x horizontal subpixel positioning clarity.
-        static constexpr keel::f32 kW0 = 8.0f / 256.0f;
-        static constexpr keel::f32 kW1 = 77.0f / 256.0f;
-        static constexpr keel::f32 kW2 = 86.0f / 256.0f;
-        static constexpr keel::f32 kChromaKeep = 0.62f;
-        static constexpr keel::f32 kChromaBlend = 1.0f - kChromaKeep;
+        static constexpr f32 kW0 = 8.0f / 256.0f;
+        static constexpr f32 kW1 = 77.0f / 256.0f;
+        static constexpr f32 kW2 = 86.0f / 256.0f;
+        static constexpr f32 kChromaKeep = 0.62f;
+        static constexpr f32 kChromaBlend = 1.0f - kChromaKeep;
 
-        for (keel::u32 y = 0u; y < bufH; ++y) {
-            const keel::f32* src = sc.coverageBuf.data() + keel::as<keel::usize>(y) * keel::as<keel::usize>(bufW);
-            keel::u8* dst = out.pixels.data() + keel::as<keel::usize>(y) * keel::as<keel::usize>(rowBytes);
-            for (keel::u32 px = 0u; px < keel::as<keel::u32>(pixelW); ++px) {
-                keel::f32 rgb[3]{};
-                for (keel::u32 c = 0u; c < 3u; ++c) {
-                    const keel::u32 x = px * 3u + c;
-                    const keel::f32 sM2 = (x >= 2u) ? src[x - 2u] : 0.0f;
-                    const keel::f32 sM1 = (x >= 1u) ? src[x - 1u] : 0.0f;
-                    const keel::f32 s0  = src[x];
-                    const keel::f32 sP1 = (x + 1u < bufW) ? src[x + 1u] : 0.0f;
-                    const keel::f32 sP2 = (x + 2u < bufW) ? src[x + 2u] : 0.0f;
-                    rgb[c] = kW0 * sM2 + kW1 * sM1 + kW2 * s0 + kW1 * sP1 + kW0 * sP2;
+        for (u32 y = 0u; y < buf_h; ++y) {
+            const f32* src = sc.coverage_buf.data() + as<usize>(y) * as<usize>(buf_w);
+            u8* dst = out.pixels.data() + as<usize>(y) * as<usize>(row_bytes);
+            for (u32 px = 0u; px < as<u32>(pixel_w); ++px) {
+                StaticArray<f32, 3> rgb{};
+                for (u32 c = 0u; c < 3u; ++c) {
+                    const u32 x = px * 3u + c;
+                    const f32 s_m2 = (x >= 2u) ? src[x - 2u] : 0.0f;
+                    const f32 s_m1 = (x >= 1u) ? src[x - 1u] : 0.0f;
+                    const f32 s0 = src[x];
+                    const f32 s_p1 = (x + 1u < buf_w) ? src[x + 1u] : 0.0f;
+                    const f32 s_p2 = (x + 2u < buf_w) ? src[x + 2u] : 0.0f;
+                    rgb[c] = kW0 * s_m2 + kW1 * s_m1 + kW2 * s0 + kW1 * s_p1 + kW0 * s_p2;
                 }
-                const keel::f32 avg = (rgb[0] + rgb[1] + rgb[2]) * (1.0f / 3.0f);
-                for (keel::u32 c = 0u; c < 3u; ++c) {
-                    const keel::f32 soft = rgb[c] * kChromaKeep + avg * kChromaBlend;
-                    dst[px * 3u + c] = keel::as<keel::u8>(keel::clamp(keel::round_i32(soft * 255.0f), 0, 255));
+                const f32 avg = (rgb[0] + rgb[1] + rgb[2]) * (1.0f / 3.0f);
+                for (u32 c = 0u; c < 3u; ++c) {
+                    const f32 soft = rgb[c] * kChromaKeep + avg * kChromaBlend;
+                    dst[px * 3u + c] = as<u8>(clamp(round_i32(soft * 255.0f), 0, 255));
                 }
             }
         }
     } else {
-        for (keel::usize i = 0u; i < covCount; ++i) {
-            out.pixels[i] = keel::as<keel::u8>(keel::clamp(keel::round_i32(sc.coverageBuf[i] * 255.0f), 0, 255));
+        for (usize i = 0u; i < cov_count; ++i) {
+            out.pixels[i] = as<u8>(clamp(round_i32(sc.coverage_buf[i] * 255.0f), 0, 255));
         }
     }
 
-    return true;
+    return Error::ok();
+}
+
+Result<GlyphBitmap> FontFace::rasterize(u32 glyph_index, f32 font_size_px,
+                                        const RasterOptions& opts, RasterScratch* scratch,
+                                        Allocator* alloc) const {
+    GlyphBitmap bm(alloc ? alloc : m_alloc);
+    KEEL_TRY(rasterize(glyph_index, font_size_px, opts, bm, scratch));
+    return bm;
 }
 
 } // namespace keel::font

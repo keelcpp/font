@@ -19,7 +19,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        869a5c07a5d77341e5f6acbac5f8e024b274ea08
+        GIT_TAG        cb3ae76d5e77343d164c51ddd2240ed1b891df9c
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -62,6 +62,22 @@ else()
     endif()
 endif()
 
+if(KEEL_FONT_BUILD_TESTS)
+    enable_testing()
+endif()
+
+if(COMMAND keel_enforce_guidelines)
+    keel_enforce_guidelines(keel_font
+        SCOPE ALL
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+        STANDALONE_HEADERS ${KEEL_FONT_BUILD_TESTS}
+        TEST_NAME test_guidelines_headers
+        WARNINGS OFF
+    )
+endif()
+
 include(CMakePackageConfigHelpers)
 install(TARGETS keel_font EXPORT keel_fontTargets
     ARCHIVE DESTINATION lib
@@ -99,6 +115,14 @@ if(KEEL_FONT_BUILD_TESTS)
         target_compile_options(test_font PRIVATE /W4 /utf-8)
     else()
         target_compile_options(test_font PRIVATE -Wall -Wextra -Wpedantic)
+    endif()
+    if(COMMAND keel_enforce_guidelines)
+        keel_enforce_guidelines(test_font
+            SCOPE ALL
+            BAN_RAW_INTS ALL
+            BAN_RAW_FLOATS ALL
+            WARNINGS OFF
+        )
     endif()
     add_test(NAME test_font COMMAND test_font)
 

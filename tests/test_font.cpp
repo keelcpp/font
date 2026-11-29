@@ -389,31 +389,33 @@ keel::Array<keel::u8> build_synthetic_ttc(const keel::Array<keel::u8>& f0, const
 } // namespace
 
 int main() {
-    keel::println("[RUN] Testing keel::font v0.2...");
+    keel::println("[RUN] Testing keel::font v1.0...");
 
     using namespace keel::font;
 
     // 1. Bounds safety on empty / invalid buffers
     {
-        CHECK(FontFace::face_count(keel::ArrayRef<keel::u8>{}) == 0u);
+        CHECK(FontFace::face_count(keel::ByteRef{}) == 0u);
         FontFace bad;
         CHECK(!bad.is_valid());
-        CHECK(!bad.load(keel::ArrayRef<keel::u8>{}));
-        CHECK(!bad.load(static_cast<const keel::u8*>(nullptr), 0u));
-        const keel::u8 garbage[16] = {0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
-        CHECK(FontFace::face_count(garbage, sizeof(garbage)) == 0u);
-        CHECK(!bad.load(garbage, sizeof(garbage)));
+        CHECK(!bad.load(keel::ByteRef{}).is_ok());
+        const keel::StaticArray<keel::u8, 16> garbage = {
+            0xDEu, 0xADu, 0xBEu, 0xEFu, 1u, 2u, 3u, 4u, 5u, 6u, 7u, 8u, 9u, 10u, 11u, 12u};
+        CHECK(FontFace::face_count(garbage) == 0u);
+        CHECK(!bad.load(garbage).is_ok());
         GlyphBitmap bm{};
-        CHECK(!bad.rasterize(0u, 16.0f, {}, bm));
+        CHECK(!bad.rasterize(0u, 16.0f, {}, bm).is_ok());
+        CHECK(!bad.rasterize(0u, 16.0f).is_ok());
+        CHECK(!bad.glyph_metrics(0u, 16.0f).is_ok());
     }
 
     // 2. Metadata, metrics, cmap (incl. O(1) ASCII LUT), and kerning
     const keel::Array<keel::u8> ttf = build_synthetic_ttf(SynthFontSpec{});
     CHECK(FontFace::face_count(ttf) == 1u);
     FontFace face;
-    CHECK(face.load(ttf));
-    CHECK(!face.load(ttf, 1u)); // faceIndex out of range for single TTF
-    CHECK(face.load(ttf, 0u));
+    CHECK(face.load(ttf).is_ok());
+    CHECK(!face.load(ttf, 1u).is_ok()); // face_index out of range for single TTF
+    CHECK(face.load(ttf, 0u).is_ok());
     CHECK(face.is_valid());
     CHECK(!face.is_cff());
     CHECK(!face.is_variable());
@@ -435,152 +437,216 @@ int main() {
     CHECK(face.strikeout_size() == 60);
     CHECK(face.has_kerning());
 
-    const keel::u32 gSpace = face.glyph_index(' ');
-    const keel::u32 gDash = face.glyph_index('-');
-    const keel::u32 gA = face.glyph_index('A');
-    const keel::u32 gB = face.glyph_index('B');
-    const keel::u32 gH = face.glyph_index('H');
-    CHECK(gSpace == 1u && gA == 2u && gH == 3u && gB == 5u && gDash == 6u);
-    CHECK(face.kerning_units(gA, gH) == -100);
-    CHECK_NEAR(face.kerning_px(gA, gH, 20.0f, Hinting::Light), -2.0f, 0.01f);
-    CHECK_NEAR(face.advance_width_px(gA, 20.0f, Hinting::Light, false), 16.0f, 0.01f);
+    const keel::u32 g_space = face.glyph_index(' ');
+    const keel::u32 g_dash = face.glyph_index('-');
+    const keel::u32 g_a = face.glyph_index('A');
+    const keel::u32 g_b = face.glyph_index('B');
+    const keel::u32 g_h = face.glyph_index('H');
+    CHECK(g_space == 1u && g_a == 2u && g_h == 3u && g_b == 5u && g_dash == 6u);
+    CHECK(face.kerning_units(g_a, g_h) == -100);
+    CHECK_NEAR(face.kerning_px(g_a, g_h, 20.0f, Hinting::Light), -2.0f, 0.01f);
+    CHECK_NEAR(face.advance_width_px(g_a, 20.0f, Hinting::Light, false), 16.0f, 0.01f);
 
-    // 3. Fast unrasterized glyph_metrics()
+    // 3. Fast unrasterized glyph_metrics() -> Result<GlyphMetrics>
     {
-        GlyphMetrics gm{};
-        CHECK(face.glyph_metrics(gA, 20.0f, Hinting::None, gm));
+        auto gm_res = face.glyph_metrics(g_a, 20.0f, Hinting::None);
+        CHECK(gm_res.is_ok());
+        const GlyphMetrics& gm = gm_res.value();
         CHECK(!gm.empty);
-        CHECK_NEAR(gm.advancePx, 16.0f, 0.01f);
-        CHECK_NEAR(gm.minX, 2.0f, 0.01f);
-        CHECK_NEAR(gm.maxX, 14.0f, 0.01f);
-        CHECK_NEAR(gm.minY, -14.0f, 0.01f);
-        CHECK_NEAR(gm.maxY, 0.0f, 0.01f);
+        CHECK_NEAR(gm.advance_px, 16.0f, 0.01f);
+        CHECK_NEAR(gm.min_x, 2.0f, 0.01f);
+        CHECK_NEAR(gm.max_x, 14.0f, 0.01f);
+        CHECK_NEAR(gm.min_y, -14.0f, 0.01f);
+        CHECK_NEAR(gm.max_y, 0.0f, 0.01f);
+
+        CHECK(!face.glyph_metrics(999u, 20.0f, Hinting::None).is_ok());
+        CHECK(!face.glyph_metrics(g_a, 0.0f, Hinting::None).is_ok());
     }
 
-    // 4. Vector outline extraction API (`extract_outline`)
+    // 4. Vector outline extraction API (`OutlineSink` + `OutlineVisitor` concept)
     {
         struct Counter {
-            keel::u32 moves{0}, lines{0}, quads{0}, cubics{0}, closes{0};
-        } cnt{};
+            keel::u32 moves{0u}, lines{0u}, quads{0u}, cubics{0u}, closes{0u};
+            void move_to(keel::f32, keel::f32) { ++moves; }
+            void line_to(keel::f32, keel::f32) { ++lines; }
+            void quad_to(keel::f32, keel::f32, keel::f32, keel::f32) { ++quads; }
+            void cubic_to(keel::f32, keel::f32, keel::f32, keel::f32, keel::f32, keel::f32) {
+                ++cubics;
+            }
+            void close() { ++closes; }
+        };
+
+        Counter cnt_sink{};
         OutlineSink sink{};
-        sink.user = &cnt;
-        sink.move_to = [](void* u, keel::f32, keel::f32) { ++static_cast<Counter*>(u)->moves; };
-        sink.line_to = [](void* u, keel::f32, keel::f32) { ++static_cast<Counter*>(u)->lines; };
-        sink.quad_to = [](void* u, keel::f32, keel::f32, keel::f32, keel::f32) { ++static_cast<Counter*>(u)->quads; };
-        sink.cubic_to = [](void* u, keel::f32, keel::f32, keel::f32, keel::f32, keel::f32, keel::f32) { ++static_cast<Counter*>(u)->cubics; };
-        sink.close = [](void* u) { ++static_cast<Counter*>(u)->closes; };
-        CHECK(face.extract_outline(gA, 20.0f, {.hinting = Hinting::None}, sink));
-        CHECK(cnt.moves == 1u);
-        CHECK(cnt.lines == 3u);
-        CHECK(cnt.closes == 1u);
+        sink.user = &cnt_sink;
+        sink.move_to = [](void* u, keel::f32 x, keel::f32 y) {
+            static_cast<Counter*>(u)->move_to(x, y);
+        };
+        sink.line_to = [](void* u, keel::f32 x, keel::f32 y) {
+            static_cast<Counter*>(u)->line_to(x, y);
+        };
+        sink.quad_to = [](void* u, keel::f32 cx, keel::f32 cy, keel::f32 x, keel::f32 y) {
+            static_cast<Counter*>(u)->quad_to(cx, cy, x, y);
+        };
+        sink.cubic_to = [](void* u, keel::f32 c1x, keel::f32 c1y, keel::f32 c2x, keel::f32 c2y,
+                           keel::f32 x, keel::f32 y) {
+            static_cast<Counter*>(u)->cubic_to(c1x, c1y, c2x, c2y, x, y);
+        };
+        sink.close = [](void* u) { static_cast<Counter*>(u)->close(); };
+        CHECK(face.extract_outline(g_a, 20.0f, {.hinting = Hinting::None}, sink).is_ok());
+        CHECK(cnt_sink.moves == 1u && cnt_sink.lines == 3u && cnt_sink.closes == 1u);
+
+        Counter cnt_vis{};
+        CHECK(face.extract_outline(g_a, 20.0f, {.hinting = Hinting::None}, cnt_vis).is_ok());
+        CHECK(cnt_vis.moves == 1u && cnt_vis.lines == 3u && cnt_vis.closes == 1u);
     }
 
-    // 5. Persistent RasterScratch + analytical coverage + LCD + composite + stem snapping
+    // 5. Persistent RasterScratch + capacity-preserving GlyphBitmap + RowMatRef view + LCD + stem snapping
     RasterScratch scratch;
     {
         GlyphBitmap bm{};
-        CHECK(face.rasterize(gA, 20.0f, {.hinting = Hinting::None, .subpixel = false}, bm, &scratch));
-        CHECK(!bm.empty && bm.width == 12u && bm.height == 14u && bm.bearingX == 2 && bm.bearingY == 14);
-        keel::usize fullPx = 0u;
-        for (keel::u8 px : bm.pixels) if (px == 255u) ++fullPx;
-        CHECK(fullPx == 12u * 14u);
+        CHECK(
+            face.rasterize(g_a, 20.0f, {.hinting = Hinting::None, .subpixel = false}, bm, &scratch)
+                .is_ok());
+        CHECK(!bm.empty && bm.width == 12u && bm.height == 14u && bm.bearing_x == 2 &&
+              bm.bearing_y == 14);
+        const keel::RowMatRef<keel::u8> v = bm.view();
+        CHECK(v.rows() == 14u && v.cols() == 12u);
+        keel::usize full_px = 0u;
+        for (keel::u8 px : bm.pixels) {
+            if (px == 255u) ++full_px;
+        }
+        CHECK(full_px == 12u * 14u);
+
+        // Verify out.pixels capacity is preserved across calls (including whitespace glyphs)
+        const keel::usize prev_cap = bm.pixels.capacity();
+        CHECK(prev_cap >= 12u * 14u);
+        CHECK(face.rasterize(g_space, 20.0f, {.hinting = Hinting::None}, bm, &scratch).is_ok());
+        CHECK(bm.empty && bm.pixels.capacity() == prev_cap && bm.view().empty());
+
+        // Value-returning rasterize convenience overload
+        auto bm_val = face.rasterize(g_a, 20.0f, {.hinting = Hinting::None});
+        CHECK(bm_val.is_ok() && !bm_val.value().empty && bm_val.value().width == 12u);
 
         GlyphBitmap lcd{};
-        CHECK(face.rasterize(gA, 20.0f, {.hinting = Hinting::Light, .subpixel = true, .subpixelPhase = 1u}, lcd, &scratch));
-        CHECK(!lcd.empty && lcd.isSubpixel && lcd.strideBytes == lcd.width * 3u);
+        CHECK(face.rasterize(g_a, 20.0f,
+                             {.hinting = Hinting::Light, .subpixel = true, .subpixel_phase = 1u},
+                             lcd, &scratch)
+                  .is_ok());
+        CHECK(!lcd.empty && lcd.is_subpixel && lcd.stride_bytes == lcd.width * 3u);
+        CHECK(lcd.view().rows() == lcd.height && lcd.view().cols() == lcd.stride_bytes);
 
         GlyphBitmap comp{};
-        CHECK(face.rasterize(gB, 20.0f, {.hinting = Hinting::None}, comp, &scratch));
-        CHECK(!comp.empty && comp.bearingX == 3 && comp.bearingY == 16);
+        CHECK(face.rasterize(g_b, 20.0f, {.hinting = Hinting::None}, comp, &scratch).is_ok());
+        CHECK(!comp.empty && comp.bearing_x == 3 && comp.bearing_y == 16);
 
-        // Horizontal stem snapping on thin bar '-' at 14px:
-        // Unhinted y in [318..382]*0.014 = [4.452..5.348] (height 0.896px spread across 2 rows -> soft)
-        // Hinted snaps to integer 1.0px row -> peak coverage hits 255!
-        GlyphBitmap dashNone{}, dashLight{};
-        CHECK(face.rasterize(gDash, 14.0f, {.hinting = Hinting::None}, dashNone, &scratch));
-        CHECK(face.rasterize(gDash, 14.0f, {.hinting = Hinting::Light}, dashLight, &scratch));
-        keel::u8 maxNone = 0u, maxLight = 0u;
-        for (keel::u8 v : dashNone.pixels) if (v > maxNone) maxNone = v;
-        for (keel::u8 v : dashLight.pixels) if (v > maxLight) maxLight = v;
-        CHECK(maxNone < 200u);
-        CHECK(maxLight == 255u);
+        // Horizontal stem snapping on thin bar '-' at 14px
+        GlyphBitmap dash_none{}, dash_light{};
+        CHECK(
+            face.rasterize(g_dash, 14.0f, {.hinting = Hinting::None}, dash_none, &scratch).is_ok());
+        CHECK(face.rasterize(g_dash, 14.0f, {.hinting = Hinting::Light}, dash_light, &scratch)
+                  .is_ok());
+        keel::u8 max_none = 0u, max_light = 0u;
+        for (keel::u8 px : dash_none.pixels) {
+            if (px > max_none) max_none = px;
+        }
+        for (keel::u8 px : dash_light.pixels) {
+            if (px > max_light) max_light = px;
+        }
+        CHECK(max_none < 200u);
+        CHECK(max_light == 255u);
     }
 
-    // 6. Multi-face TrueType Collection (`.ttc`)
+    // 6. Multi-face TrueType Collection (`.ttc`) + Arena allocator plumbing
     {
-        const keel::Array<keel::u8> fReg = build_synthetic_ttf(SynthFontSpec{
-            .family = "KeelPack", .subfamily = "Regular", .weightClass = 400u, .italic = false, .monospace = false
+        const keel::Array<keel::u8> f_reg = build_synthetic_ttf(SynthFontSpec{
+            .family = "KeelPack",
+            .subfamily = "Regular",
+            .weightClass = 400u,
+            .italic = false,
+            .monospace = false,
         });
-        const keel::Array<keel::u8> fBoldIt = build_synthetic_ttf(SynthFontSpec{
-            .family = "KeelPack", .subfamily = "Bold Italic", .weightClass = 700u, .italic = true, .monospace = true
+        const keel::Array<keel::u8> f_bold_it = build_synthetic_ttf(SynthFontSpec{
+            .family = "KeelPack",
+            .subfamily = "Bold Italic",
+            .weightClass = 700u,
+            .italic = true,
+            .monospace = true,
         });
-        const keel::Array<keel::u8> ttc = build_synthetic_ttc(fReg, fBoldIt);
+        const keel::Array<keel::u8> ttc = build_synthetic_ttc(f_reg, f_bold_it);
         CHECK(FontFace::face_count(ttc) == 2u);
 
-        FontFace f0, f1;
-        CHECK(f0.load(ttc, 0u));
-        CHECK(f1.load(ttc, 1u));
-        CHECK(!f0.load(ttc, 2u));
-        CHECK(f0.load(ttc, 0u));
-        CHECK(f0.family_name() == "KeelPack" && f0.subfamily_name() == "Regular" && f0.weight_class() == 400u && !f0.is_italic());
-        CHECK(f1.family_name() == "KeelPack" && f1.subfamily_name() == "Bold Italic" && f1.weight_class() == 700u && f1.is_italic() && f1.is_monospace());
+        keel::Arena arena(64u * 1024u);
+        keel::Allocator* alloc = arena.allocator();
+        FontFace f0(alloc), f1(alloc);
+        CHECK(f0.load(ttc, 0u, alloc).is_ok());
+        CHECK(f1.load(ttc, 1u, alloc).is_ok());
+        CHECK(!f0.load(ttc, 2u, alloc).is_ok());
+        CHECK(f0.load(ttc, 0u, alloc).is_ok());
+        CHECK(f0.family_name() == "KeelPack" && f0.subfamily_name() == "Regular" &&
+              f0.weight_class() == 400u && !f0.is_italic());
+        CHECK(f1.family_name() == "KeelPack" && f1.subfamily_name() == "Bold Italic" &&
+              f1.weight_class() == 700u && f1.is_italic() && f1.is_monospace());
     }
 
     // 7. Variable Font (`fvar` + `avar` + `gvar` with IUP + `HVAR`)
     {
-        const keel::Array<keel::u8> varTtf = build_synthetic_ttf(SynthFontSpec{
-            .family = "KeelVar", .subfamily = "Regular", .variable = true
-        });
+        const keel::Array<keel::u8> var_ttf = build_synthetic_ttf(SynthFontSpec{
+            .family = "KeelVar", .subfamily = "Regular", .variable = true});
         FontFace vf;
-        CHECK(vf.load(varTtf));
+        CHECK(vf.load(var_ttf).is_ok());
         CHECK(vf.is_variable());
         CHECK(vf.axis_count() == 1u);
         CHECK(vf.axes()[0].tag == make_tag('w', 'g', 'h', 't'));
-        CHECK_NEAR(vf.axes()[0].minValue, 100.0f, 0.01f);
-        CHECK_NEAR(vf.axes()[0].defaultValue, 400.0f, 0.01f);
-        CHECK_NEAR(vf.axes()[0].maxValue, 900.0f, 0.01f);
+        CHECK_NEAR(vf.axes()[0].min_value, 100.0f, 0.01f);
+        CHECK_NEAR(vf.axes()[0].default_value, 400.0f, 0.01f);
+        CHECK_NEAR(vf.axes()[0].max_value, 900.0f, 0.01f);
         CHECK(vf.named_instances().size() == 1u);
 
-        const keel::u32 vgA = vf.glyph_index('A');
-        GlyphBitmap bmDefault{}, bmBold{}, bmMax{};
-        CHECK(vf.rasterize(vgA, 20.0f, {.hinting = Hinting::None}, bmDefault, &scratch));
-        CHECK(bmDefault.width == 12u); // 600 units * 0.02 = 12 px
-        CHECK_NEAR(bmDefault.advancePx, 16.0f, 0.01f); // 800 units * 0.02 = 16 px
+        CHECK(!vf.set_variation(make_tag('n', 'o', 'p', 'e'), 500.0f).is_ok());
+        CHECK(!vf.set_named_instance(5u).is_ok());
 
-        // Select named instance 0 (wght=700 -> norm = 300/500 = 0.6 -> +120 units -> width 720 -> 14.4px -> 15px, adv=920 -> 18.4px)
-        CHECK(vf.set_named_instance(0u));
+        const keel::u32 vg_a = vf.glyph_index('A');
+        GlyphBitmap bm_default{}, bm_bold{}, bm_max{};
+        CHECK(vf.rasterize(vg_a, 20.0f, {.hinting = Hinting::None}, bm_default, &scratch).is_ok());
+        CHECK(bm_default.width == 12u);
+        CHECK_NEAR(bm_default.advance_px, 16.0f, 0.01f);
+
+        // Select named instance 0 (wght=700 -> norm = 0.6 -> +120 units)
+        CHECK(vf.set_named_instance(0u).is_ok());
         CHECK_NEAR(vf.normalized_coords()[0], 0.6f, 0.01f);
-        CHECK(vf.rasterize(vgA, 20.0f, {.hinting = Hinting::None}, bmBold, &scratch));
-        CHECK(bmBold.width == 15u);
-        CHECK_NEAR(bmBold.advancePx, 18.4f, 0.05f);
+        CHECK(vf.rasterize(vg_a, 20.0f, {.hinting = Hinting::None}, bm_bold, &scratch).is_ok());
+        CHECK(bm_bold.width == 15u);
+        CHECK_NEAR(bm_bold.advance_px, 18.4f, 0.05f);
 
-        // Set explicit wght=900 (norm = 1.0 -> +200 units -> width 800 -> 16px, adv=1000 -> 20px, IUP widens both top & bottom corners!)
-        CHECK(vf.set_variation(make_tag('w', 'g', 'h', 't'), 900.0f));
+        // Set explicit wght=900 (norm = 1.0 -> +200 units -> width 800 -> 16px, adv=1000 -> 20px)
+        CHECK(vf.set_variation(make_tag('w', 'g', 'h', 't'), 900.0f).is_ok());
         CHECK_NEAR(vf.normalized_coords()[0], 1.0f, 0.01f);
-        CHECK(vf.rasterize(vgA, 20.0f, {.hinting = Hinting::None}, bmMax, &scratch));
-        CHECK(bmMax.width == 16u && bmMax.height == 14u);
-        CHECK_NEAR(bmMax.advancePx, 20.0f, 0.01f);
-        // Verify IUP kept the rectangle perfectly filled across all 16x14 pixels!
-        keel::usize fullMax = 0u;
-        for (keel::u8 px : bmMax.pixels) if (px == 255u) ++fullMax;
-        CHECK(fullMax == 16u * 14u);
+        CHECK(vf.rasterize(vg_a, 20.0f, {.hinting = Hinting::None}, bm_max, &scratch).is_ok());
+        CHECK(bm_max.width == 16u && bm_max.height == 14u);
+        CHECK_NEAR(bm_max.advance_px, 20.0f, 0.01f);
+        keel::usize full_max = 0u;
+        for (keel::u8 px : bm_max.pixels) {
+            if (px == 255u) ++full_max;
+        }
+        CHECK(full_max == 16u * 14u);
 
         // Reset restores default master
         vf.reset_variations();
-        GlyphBitmap bmReset{};
-        CHECK(vf.rasterize(vgA, 20.0f, {.hinting = Hinting::None}, bmReset, &scratch));
-        CHECK(bmReset.width == 12u);
-        CHECK_NEAR(bmReset.advancePx, 16.0f, 0.01f);
+        GlyphBitmap bm_reset{};
+        CHECK(vf.rasterize(vg_a, 20.0f, {.hinting = Hinting::None}, bm_reset, &scratch).is_ok());
+        CHECK(bm_reset.width == 12u);
+        CHECK_NEAR(bm_reset.advance_px, 16.0f, 0.01f);
     }
 
     scratch.release();
 
     // 8. Truncation fuzzing on variable TTF
     {
-        const keel::Array<keel::u8> varTtf = build_synthetic_ttf(SynthFontSpec{.variable = true});
-        for (keel::usize cut = 0u; cut < varTtf.size(); cut += 19u) {
+        const keel::Array<keel::u8> var_ttf = build_synthetic_ttf(SynthFontSpec{.variable = true});
+        for (keel::usize cut = 0u; cut < var_ttf.size(); cut += 19u) {
             FontFace f;
-            if (f.load(varTtf.data(), cut)) {
+            if (f.load(var_ttf.slice(0u, cut)).is_ok()) {
                 (void)f.set_variation(make_tag('w', 'g', 'h', 't'), 750.0f);
                 GlyphBitmap bm{};
                 (void)f.rasterize(f.glyph_index('A'), 16.0f, {}, bm);
@@ -589,7 +655,7 @@ int main() {
     }
 
     if (g_failures == 0) {
-        keel::println("[PASS] All keel::font v0.2 tests passed!");
+        keel::println("[PASS] All keel::font v1.0 tests passed!");
         return 0;
     }
     keel::eprintln("[FAIL] Total failures: {}", g_failures);
