@@ -45,6 +45,8 @@ struct VariationCoord {
 struct NamedInstance {
     u16 subfamily_name_id{0};
     SmallArray<f32, 8> coords; ///< User-space coordinates ordered by `FontFace::axes()`
+
+    explicit NamedInstance(Allocator* alloc = nullptr) noexcept : coords(alloc) {}
 };
 
 /// Scaled per-glyph geometric & advance metrics (computed without rasterizing a bitmap).
@@ -173,6 +175,10 @@ public:
     [[nodiscard]] static u32 face_count(ByteRef data) noexcept;
 
     /// Parses SFNT font tables from non-owning memory buffer (`face_index` selects a face inside `.ttc`).
+    [[nodiscard]] static Result<FontFace> from_bytes(ByteRef data, u32 face_index = 0u,
+                                                     Allocator* alloc = nullptr);
+
+    /// Parses SFNT font tables from non-owning memory buffer (`face_index` selects a face inside `.ttc`).
     [[nodiscard]] Error load(ByteRef data, u32 face_index = 0u, Allocator* alloc = nullptr);
 
     // --- Core Font Metadata & Vertical Metrics ---
@@ -249,10 +255,20 @@ public:
     // --- Vector Outline Extraction & Analytical Rasterization ---
     /// Emits vector glyph contours (MoveTo / LineTo / QuadTo / CubicTo / Close) in pixel space (Y-down).
     [[nodiscard]] Error extract_outline(u32 glyph_index, f32 font_size_px,
+                                        const OutlineSink& sink,
+                                        RasterScratch* scratch = nullptr) const {
+        return extract_outline(glyph_index, font_size_px, RasterOptions{}, sink, scratch);
+    }
+    [[nodiscard]] Error extract_outline(u32 glyph_index, f32 font_size_px,
                                         const RasterOptions& opts, const OutlineSink& sink,
                                         RasterScratch* scratch = nullptr) const;
 
     /// Strongly-typed visitor overload for vector outline extraction (zero virtual / void* boilerplate).
+    template <OutlineVisitor Visitor>
+    [[nodiscard]] Error extract_outline(u32 glyph_index, f32 font_size_px, Visitor& visitor,
+                                        RasterScratch* scratch = nullptr) const {
+        return extract_outline(glyph_index, font_size_px, RasterOptions{}, visitor, scratch);
+    }
     template <OutlineVisitor Visitor>
     [[nodiscard]] Error extract_outline(u32 glyph_index, f32 font_size_px,
                                         const RasterOptions& opts, Visitor& visitor,
@@ -272,6 +288,10 @@ public:
     }
 
     /// Zero-alloc hot-path rasterization into reusable `out` (`out.pixels` capacity is preserved).
+    [[nodiscard]] Error rasterize(u32 glyph_index, f32 font_size_px, GlyphBitmap& out,
+                                  RasterScratch* scratch = nullptr) const {
+        return rasterize(glyph_index, font_size_px, RasterOptions{}, out, scratch);
+    }
     [[nodiscard]] Error rasterize(u32 glyph_index, f32 font_size_px, const RasterOptions& opts,
                                   GlyphBitmap& out, RasterScratch* scratch = nullptr) const;
 

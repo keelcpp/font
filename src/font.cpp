@@ -1068,9 +1068,18 @@ bool FontFace::read_i32(usize off, i32& out) const noexcept {
 FontFace::FontFace(Allocator* alloc) noexcept
     : m_alloc(alloc),
       m_gpos_kern_lookups(alloc),
+      m_axes(alloc),
+      m_user_coords(alloc),
+      m_norm_coords(alloc),
       m_named_instances(alloc),
       m_avar_maps(alloc),
       m_cff_fd_array(alloc) {}
+
+Result<FontFace> FontFace::from_bytes(ByteRef data, u32 face_index, Allocator* alloc) {
+    FontFace face(alloc);
+    KEEL_TRY(face.load(data, face_index, alloc));
+    return face;
+}
 
 u32 FontFace::face_count(ByteRef data) noexcept {
     if (data.size() < 12u) return 0u;
@@ -1595,7 +1604,7 @@ bool FontFace::parse_fvar(u32 offset, u32 length) {
             const usize rec = instBase + as<usize>(i) * instSize;
             u16 subId = 0u;
             if (!read_u16(rec, subId)) break;
-            NamedInstance inst{};
+            NamedInstance inst(m_alloc);
             inst.subfamily_name_id = subId;
             bool ok = true;
             for (u16 a = 0u; a < axisCount; ++a) {

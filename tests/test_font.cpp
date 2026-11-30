@@ -404,9 +404,11 @@ int main() {
         CHECK(FontFace::face_count(garbage) == 0u);
         CHECK(!bad.load(garbage).is_ok());
         GlyphBitmap bm{};
+        CHECK(!bad.rasterize(0u, 16.0f, bm).is_ok());
         CHECK(!bad.rasterize(0u, 16.0f, {}, bm).is_ok());
         CHECK(!bad.rasterize(0u, 16.0f).is_ok());
         CHECK(!bad.glyph_metrics(0u, 16.0f).is_ok());
+        CHECK(!FontFace::from_bytes(keel::ByteRef{}).is_ok());
     }
 
     // 2. Metadata, metrics, cmap (incl. O(1) ASCII LUT), and kerning
