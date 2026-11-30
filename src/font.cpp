@@ -1082,6 +1082,195 @@ FontFace::FontFace(Allocator* alloc) noexcept
       m_avar_maps(alloc),
       m_cff_fd_array(alloc) {}
 
+void FontFace::reset_moved_from() noexcept {
+    m_data = {};
+    m_valid = false;
+    m_is_cff = false;
+    m_units_per_em = 1000u;
+    m_num_glyphs = 0u;
+    m_num_h_metrics = 0u;
+    m_index_to_loc_format = 0;
+    m_ascender = 800;
+    m_descender = -200;
+    m_line_gap = 0;
+    m_cap_height = 700;
+    m_x_height = 500;
+    m_descender_blue = -200;
+    m_underline_pos = -100;
+    m_underline_thickness = 50;
+    m_strikeout_pos = 260;
+    m_strikeout_size = 50;
+    m_weight_class = 400u;
+    m_is_italic = false;
+    m_is_monospace = false;
+    m_family_name.clear();
+    m_subfamily_name.clear();
+    m_ascii_glyphs = {};
+    m_hmtx_offset = 0u;
+    m_loca_offset = 0u;
+    m_loca_length = 0u;
+    m_glyf_offset = 0u;
+    m_glyf_length = 0u;
+    m_kern_offset = 0u;
+    m_kern_length = 0u;
+    m_cmap_subtable_offset = 0u;
+    m_cmap_format = 0u;
+    m_axes.clear();
+    m_user_coords.clear();
+    m_norm_coords.clear();
+    m_has_active_variation = false;
+    m_gvar_offset = 0u;
+    m_gvar_length = 0u;
+    m_gvar_axis_count = 0u;
+    m_gvar_shared_tuple_count = 0u;
+    m_gvar_shared_tuples_offset = 0u;
+    m_gvar_glyph_count = 0u;
+    m_gvar_flags = 0u;
+    m_gvar_data_array_offset = 0u;
+    m_hvar_offset = 0u;
+    m_hvar_ivs_offset = 0u;
+    m_hvar_adv_map_offset = 0u;
+    m_cff_offset = 0u;
+    m_cff_length = 0u;
+    m_cff_char_strings = {};
+    m_cff_global_subrs = {};
+    m_cff_default_fd = {};
+    m_cff_fd_select_offset = 0u;
+}
+
+FontFace::FontFace(FontFace&& other) noexcept
+    : m_alloc(other.m_alloc),
+      m_owned_data(keel::move(other.m_owned_data)),
+      m_data(other.m_data),
+      m_valid(other.m_valid),
+      m_is_cff(other.m_is_cff),
+      m_units_per_em(other.m_units_per_em),
+      m_num_glyphs(other.m_num_glyphs),
+      m_num_h_metrics(other.m_num_h_metrics),
+      m_index_to_loc_format(other.m_index_to_loc_format),
+      m_ascender(other.m_ascender),
+      m_descender(other.m_descender),
+      m_line_gap(other.m_line_gap),
+      m_cap_height(other.m_cap_height),
+      m_x_height(other.m_x_height),
+      m_descender_blue(other.m_descender_blue),
+      m_underline_pos(other.m_underline_pos),
+      m_underline_thickness(other.m_underline_thickness),
+      m_strikeout_pos(other.m_strikeout_pos),
+      m_strikeout_size(other.m_strikeout_size),
+      m_weight_class(other.m_weight_class),
+      m_is_italic(other.m_is_italic),
+      m_is_monospace(other.m_is_monospace),
+      m_family_name(keel::move(other.m_family_name)),
+      m_subfamily_name(keel::move(other.m_subfamily_name)),
+      m_ascii_glyphs(other.m_ascii_glyphs),
+      m_hmtx_offset(other.m_hmtx_offset),
+      m_loca_offset(other.m_loca_offset),
+      m_loca_length(other.m_loca_length),
+      m_glyf_offset(other.m_glyf_offset),
+      m_glyf_length(other.m_glyf_length),
+      m_kern_offset(other.m_kern_offset),
+      m_kern_length(other.m_kern_length),
+      m_cmap_subtable_offset(other.m_cmap_subtable_offset),
+      m_cmap_format(other.m_cmap_format),
+      m_gpos_kern_lookups(keel::move(other.m_gpos_kern_lookups)),
+      m_axes(keel::move(other.m_axes)),
+      m_user_coords(keel::move(other.m_user_coords)),
+      m_norm_coords(keel::move(other.m_norm_coords)),
+      m_named_instances(keel::move(other.m_named_instances)),
+      m_avar_maps(keel::move(other.m_avar_maps)),
+      m_has_active_variation(other.m_has_active_variation),
+      m_gvar_offset(other.m_gvar_offset),
+      m_gvar_length(other.m_gvar_length),
+      m_gvar_axis_count(other.m_gvar_axis_count),
+      m_gvar_shared_tuple_count(other.m_gvar_shared_tuple_count),
+      m_gvar_shared_tuples_offset(other.m_gvar_shared_tuples_offset),
+      m_gvar_glyph_count(other.m_gvar_glyph_count),
+      m_gvar_flags(other.m_gvar_flags),
+      m_gvar_data_array_offset(other.m_gvar_data_array_offset),
+      m_hvar_offset(other.m_hvar_offset),
+      m_hvar_ivs_offset(other.m_hvar_ivs_offset),
+      m_hvar_adv_map_offset(other.m_hvar_adv_map_offset),
+      m_cff_offset(other.m_cff_offset),
+      m_cff_length(other.m_cff_length),
+      m_cff_char_strings(other.m_cff_char_strings),
+      m_cff_global_subrs(other.m_cff_global_subrs),
+      m_cff_default_fd(other.m_cff_default_fd),
+      m_cff_fd_array(keel::move(other.m_cff_fd_array)),
+      m_cff_fd_select_offset(other.m_cff_fd_select_offset) {
+    if (!m_owned_data.empty()) {
+        m_data = m_owned_data.as_ref();
+    }
+    other.reset_moved_from();
+}
+
+FontFace& FontFace::operator=(FontFace&& other) noexcept {
+    if (this == &other) {
+        return *this;
+    }
+    m_alloc = other.m_alloc;
+    m_owned_data = keel::move(other.m_owned_data);
+    m_data = !m_owned_data.empty() ? m_owned_data.as_ref() : other.m_data;
+    m_valid = other.m_valid;
+    m_is_cff = other.m_is_cff;
+    m_units_per_em = other.m_units_per_em;
+    m_num_glyphs = other.m_num_glyphs;
+    m_num_h_metrics = other.m_num_h_metrics;
+    m_index_to_loc_format = other.m_index_to_loc_format;
+    m_ascender = other.m_ascender;
+    m_descender = other.m_descender;
+    m_line_gap = other.m_line_gap;
+    m_cap_height = other.m_cap_height;
+    m_x_height = other.m_x_height;
+    m_descender_blue = other.m_descender_blue;
+    m_underline_pos = other.m_underline_pos;
+    m_underline_thickness = other.m_underline_thickness;
+    m_strikeout_pos = other.m_strikeout_pos;
+    m_strikeout_size = other.m_strikeout_size;
+    m_weight_class = other.m_weight_class;
+    m_is_italic = other.m_is_italic;
+    m_is_monospace = other.m_is_monospace;
+    m_family_name = keel::move(other.m_family_name);
+    m_subfamily_name = keel::move(other.m_subfamily_name);
+    m_ascii_glyphs = other.m_ascii_glyphs;
+    m_hmtx_offset = other.m_hmtx_offset;
+    m_loca_offset = other.m_loca_offset;
+    m_loca_length = other.m_loca_length;
+    m_glyf_offset = other.m_glyf_offset;
+    m_glyf_length = other.m_glyf_length;
+    m_kern_offset = other.m_kern_offset;
+    m_kern_length = other.m_kern_length;
+    m_cmap_subtable_offset = other.m_cmap_subtable_offset;
+    m_cmap_format = other.m_cmap_format;
+    m_gpos_kern_lookups = keel::move(other.m_gpos_kern_lookups);
+    m_axes = keel::move(other.m_axes);
+    m_user_coords = keel::move(other.m_user_coords);
+    m_norm_coords = keel::move(other.m_norm_coords);
+    m_named_instances = keel::move(other.m_named_instances);
+    m_avar_maps = keel::move(other.m_avar_maps);
+    m_has_active_variation = other.m_has_active_variation;
+    m_gvar_offset = other.m_gvar_offset;
+    m_gvar_length = other.m_gvar_length;
+    m_gvar_axis_count = other.m_gvar_axis_count;
+    m_gvar_shared_tuple_count = other.m_gvar_shared_tuple_count;
+    m_gvar_shared_tuples_offset = other.m_gvar_shared_tuples_offset;
+    m_gvar_glyph_count = other.m_gvar_glyph_count;
+    m_gvar_flags = other.m_gvar_flags;
+    m_gvar_data_array_offset = other.m_gvar_data_array_offset;
+    m_hvar_offset = other.m_hvar_offset;
+    m_hvar_ivs_offset = other.m_hvar_ivs_offset;
+    m_hvar_adv_map_offset = other.m_hvar_adv_map_offset;
+    m_cff_offset = other.m_cff_offset;
+    m_cff_length = other.m_cff_length;
+    m_cff_char_strings = other.m_cff_char_strings;
+    m_cff_global_subrs = other.m_cff_global_subrs;
+    m_cff_default_fd = other.m_cff_default_fd;
+    m_cff_fd_array = keel::move(other.m_cff_fd_array);
+    m_cff_fd_select_offset = other.m_cff_fd_select_offset;
+    other.reset_moved_from();
+    return *this;
+}
+
 Result<FontFace> FontFace::from_bytes(ByteRef data, u32 face_index, Allocator* alloc) {
     FontFace face(alloc);
     KEEL_TRY(face.load(data, face_index, alloc));
@@ -1132,7 +1321,23 @@ u32 FontFace::face_count(ByteRef data) noexcept {
 
 Error FontFace::load(ByteRef data, u32 face_index, Allocator* alloc) {
     Allocator* use_alloc = alloc ? alloc : m_alloc;
+    Array<u8> prev_owned = keel::move(m_owned_data);
+    const bool aliases_owned = !prev_owned.empty() && data.data() != nullptr &&
+                               data.data() >= prev_owned.data() &&
+                               data.data() <= prev_owned.data() + prev_owned.size();
     *this = FontFace(use_alloc);
+    Error err = parse_sfnt(data, face_index);
+    if (err.is_err()) {
+        *this = FontFace(use_alloc);
+        return err;
+    }
+    if (aliases_owned) {
+        m_owned_data = keel::move(prev_owned);
+    }
+    return Error::ok();
+}
+
+Error FontFace::parse_sfnt(ByteRef data, u32 face_index) {
     if (data.size() < 12u) {
         return Error{ErrorCode::InvalidArgument, 0};
     }

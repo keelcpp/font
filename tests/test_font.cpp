@@ -669,6 +669,12 @@ int main() {
                 CHECK(res->owns_data());
                 CHECK(!res->bytes().empty());
                 moved_face = keel::move(*res);
+                // Moved-from `FontFace` must be cleanly invalidated with no dangling `bytes()` view!
+                CHECK(!res->is_valid());
+                CHECK(!res->owns_data());
+                CHECK(res->bytes().empty());
+                CHECK(res->family_name().empty());
+                CHECK(res->glyph_index('A') == 0u);
             }
         }
         // Source buffer scope has exited; `moved_face` owns its SFNT bytes and rasterizes cleanly!
@@ -679,6 +685,41 @@ int main() {
         GlyphBitmap bm{};
         CHECK(moved_face.rasterize(moved_face.glyph_index('A'), 24.0f, {}, bm).is_ok());
         CHECK(bm.width > 0u && bm.height > 0u);
+
+        // Move-construction also leaves moved-from source invalid even if destination is destroyed first
+        FontFace move_ctor_src;
+        {
+            keel::Array<keel::u8> owned2 = build_synthetic_ttf(SynthFontSpec{.family = "MoveCtorFont", .variable = true});
+            CHECK(move_ctor_src.load_owned(keel::move(owned2)).is_ok());
+            {
+                FontFace move_ctor_dst(keel::move(move_ctor_src));
+                CHECK(move_ctor_dst.is_valid() && move_ctor_dst.owns_data());
+                CHECK(move_ctor_dst.family_name() == "MoveCtorFont");
+                CHECK(!move_ctor_src.is_valid());
+                CHECK(!move_ctor_src.owns_data());
+                CHECK(move_ctor_src.bytes().empty());
+                CHECK(!move_ctor_src.is_variable());
+            } // `move_ctor_dst` frees the heap buffer here
+            // `move_ctor_src` remains safe to inspect and fails gracefully on rasterize
+            CHECK(!move_ctor_src.is_valid());
+            CHECK(move_ctor_src.bytes().empty());
+            CHECK(!move_ctor_src.rasterize(0u, 16.0f).is_ok());
+        }
+
+        // Switching `.ttc` face_index via `face.load(face.bytes(), 1)` on an owned TTC preserves buffer safely
+        {
+            const keel::Array<keel::u8> f_a = build_synthetic_ttf(SynthFontSpec{.family = "TtcOwnedA"});
+            const keel::Array<keel::u8> f_b = build_synthetic_ttf(SynthFontSpec{.family = "TtcOwnedB"});
+            keel::Array<keel::u8> owned_ttc = build_synthetic_ttc(f_a, f_b);
+            auto ttc_face = FontFace::from_owned(keel::move(owned_ttc), 0u);
+            CHECK(ttc_face.is_ok());
+            if (ttc_face.is_ok()) {
+                CHECK(ttc_face->owns_data() && ttc_face->family_name() == "TtcOwnedA");
+                CHECK(ttc_face->load(ttc_face->bytes(), 1u).is_ok());
+                CHECK(ttc_face->is_valid() && ttc_face->owns_data());
+                CHECK(ttc_face->family_name() == "TtcOwnedB");
+            }
+        }
 
         // Switching back to non-owning `load` clears `owns_data()`
         const keel::Array<keel::u8> borrowed_ttf = build_synthetic_ttf(SynthFontSpec{.family = "Borrowed"});

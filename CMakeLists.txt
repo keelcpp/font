@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(keel_font VERSION 1.1.0 LANGUAGES CXX)
+project(keel_font VERSION 1.1.1 LANGUAGES CXX)
 
 option(KEEL_FONT_NO_EXCEPTIONS_RTTI "Compile keel_font without C++ exceptions and RTTI" OFF)
 option(KEEL_FONT_BUILD_TESTS "Build keel_font unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
@@ -19,7 +19,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        3e86490f1af03ad2bf534dc953219b836769caf3
+        GIT_TAG        1ab4765c8c79f29ee2e705061829ead5deb243df
     )
     FetchContent_MakeAvailable(keel)
 endif()

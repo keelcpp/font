@@ -168,12 +168,16 @@ struct RasterScratch {
 /// with O(1) ASCII LUT, `kern` + `GPOS` PairPos kerning, blue-zone + horizontal stem hinting,
 /// vector outline extraction, analytical scanline AA, synthetic bold/italic, and 5-tap LCD subpixel.
 ///
-/// Non-owning view over font bytes: the caller must keep the memory buffer passed to `load(...)`
-/// alive for the lifetime of this `FontFace`.
+/// Supports both non-owning views (`from_bytes` / `load`, where the caller keeps the buffer alive)
+/// and self-contained byte ownership (`from_owned` / `from_file` / `load_owned`).
 class FontFace {
 public:
     FontFace() noexcept;
     explicit FontFace(Allocator* alloc) noexcept;
+    FontFace(const FontFace&) = delete;
+    FontFace& operator=(const FontFace&) = delete;
+    FontFace(FontFace&& other) noexcept;
+    FontFace& operator=(FontFace&& other) noexcept;
 
     /// Returns the number of font faces stored in `data` (`1` for TTF/OTF, `N` for TTC, `0` if invalid).
     [[nodiscard]] static u32 face_count(ByteRef data) noexcept;
@@ -444,6 +448,8 @@ private:
     [[nodiscard]] u16 lookup_class_def(u32 class_def_off, u32 glyph_id) const noexcept;
 
     void compute_glyph_units_bbox(u32 glyph_index, i16& out_y_min, i16& out_y_max) const;
+    [[nodiscard]] Error parse_sfnt(ByteRef data, u32 face_index);
+    void reset_moved_from() noexcept;
 
     Allocator* m_alloc{nullptr};
     Array<u8> m_owned_data;
