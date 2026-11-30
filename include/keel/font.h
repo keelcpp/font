@@ -46,7 +46,8 @@ struct NamedInstance {
     u16 subfamily_name_id{0};
     SmallArray<f32, 8> coords; ///< User-space coordinates ordered by `FontFace::axes()`
 
-    explicit NamedInstance(Allocator* alloc = nullptr) noexcept : coords(alloc) {}
+    NamedInstance() noexcept = default;
+    explicit NamedInstance(Allocator* alloc) noexcept : coords(alloc) {}
 };
 
 /// Scaled per-glyph geometric & advance metrics (computed without rasterizing a bitmap).
@@ -101,7 +102,8 @@ struct GlyphBitmap {
     bool is_subpixel{false}; ///< True if `pixels` contains 3-channel RGB LCD coverage
     bool empty{true};        ///< True for whitespace or empty glyphs (only `advance_px` applies)
 
-    explicit GlyphBitmap(Allocator* alloc = nullptr) noexcept : pixels(alloc) {}
+    GlyphBitmap() noexcept = default;
+    explicit GlyphBitmap(Allocator* alloc) noexcept : pixels(alloc) {}
 
     /// Row-major `height x stride_bytes` byte matrix view (empty when `empty == true`).
     [[nodiscard]] RowMatRef<u8> view() const noexcept KEEL_LIFETIMEBOUND {
@@ -152,7 +154,8 @@ struct RasterScratch {
     Array<u32> var_point_indices;
     Array<u32> shared_point_indices;
 
-    explicit RasterScratch(Allocator* alloc = nullptr) noexcept;
+    RasterScratch() noexcept;
+    explicit RasterScratch(Allocator* alloc) noexcept;
 
     /// Releases retained heap capacity across all scratch buffers while preserving `allocator`.
     void release() noexcept;
@@ -169,7 +172,8 @@ struct RasterScratch {
 /// alive for the lifetime of this `FontFace`.
 class FontFace {
 public:
-    explicit FontFace(Allocator* alloc = nullptr) noexcept;
+    FontFace() noexcept;
+    explicit FontFace(Allocator* alloc) noexcept;
 
     /// Returns the number of font faces stored in `data` (`1` for TTF/OTF, `N` for TTC, `0` if invalid).
     [[nodiscard]] static u32 face_count(ByteRef data) noexcept;
@@ -221,7 +225,7 @@ public:
         return ArrayRef<f32>(m_norm_coords.data(), m_norm_coords.size());
     }
     [[nodiscard]] Error set_variation(u32 axis_tag, f32 user_value) noexcept;
-    void set_variations(ArrayRef<VariationCoord> coords) noexcept;
+    [[nodiscard]] Error set_variations(ArrayRef<VariationCoord> coords) noexcept;
     [[nodiscard]] Error set_named_instance(usize instance_index) noexcept;
     void reset_variations() noexcept;
 

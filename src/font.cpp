@@ -1,4 +1,5 @@
 #include "keel/font.h"
+#include "keel/arena.h"
 #include "keel/math.h"
 #include "keel/algo.h"
 
@@ -190,8 +191,8 @@ void apply_outline_embolden_y_up(
     scratchBuf.resize(keel::as<keel::usize>(numPts) * 2u);
     keel::f32* origX = scratchBuf.data();
     keel::f32* origY = scratchBuf.data() + numPts;
-    keel::copy_n(origX, ptsX.data(), keel::as<keel::usize>(numPts));
-    keel::copy_n(origY, ptsY.data(), keel::as<keel::usize>(numPts));
+    keel::copy_n(ptsX.data(), keel::as<keel::usize>(numPts), origX);
+    keel::copy_n(ptsY.data(), keel::as<keel::usize>(numPts), origY);
 
     startIdx = 0u;
     for (keel::usize c = 0u; c < endPts.size(); ++c) {
@@ -329,7 +330,7 @@ void apply_synthetic_bold_dilation(
                     }
                 }
             } else {
-                keel::copy_n(row, rowCopy.data(), keel::as<keel::usize>(width));
+                keel::copy_n(rowCopy.data(), keel::as<keel::usize>(width), row);
             }
         }
     }
@@ -427,6 +428,8 @@ void apply_iup_axis(
 // ==============================================================================
 // RasterScratch
 // ==============================================================================
+
+RasterScratch::RasterScratch() noexcept : RasterScratch(nullptr) {}
 
 RasterScratch::RasterScratch(Allocator* alloc) noexcept
     : allocator(alloc),
@@ -1064,6 +1067,8 @@ bool FontFace::read_i32(usize off, i32& out) const noexcept {
 // ==============================================================================
 // SFNT Loading (TTF / TTC Multi-Face / OTF) & Metadata (`name`, `OS/2`, `post`)
 // ==============================================================================
+
+FontFace::FontFace() noexcept : FontFace(nullptr) {}
 
 FontFace::FontFace(Allocator* alloc) noexcept
     : m_alloc(alloc),
@@ -1758,10 +1763,11 @@ Error FontFace::set_variation(u32 axis_tag, f32 user_value) noexcept {
     return Error{ErrorCode::NotFound, 0};
 }
 
-void FontFace::set_variations(ArrayRef<VariationCoord> coords) noexcept {
+Error FontFace::set_variations(ArrayRef<VariationCoord> coords) noexcept {
     for (usize i = 0u; i < coords.size(); ++i) {
-        (void)set_variation(coords[i].tag, coords[i].value);
+        KEEL_TRY(set_variation(coords[i].tag, coords[i].value));
     }
+    return Error::ok();
 }
 
 Error FontFace::set_named_instance(usize instance_index) noexcept {
@@ -2280,7 +2286,8 @@ Result<GlyphMetrics> FontFace::glyph_metrics(u32 glyph_index, f32 font_size_px, 
     }
 
     // Variable TTF or CFF: compute exact bbox from outline segments
-    RasterScratch local_scratch(m_alloc);
+    ArenaTemp tmp_arena = get_scratch(m_alloc);
+    RasterScratch local_scratch(scratch ? nullptr : tmp_arena.allocator());
     RasterScratch& sc = scratch ? *scratch : local_scratch;
     sc.segments.clear();
 
@@ -2335,7 +2342,8 @@ bool FontFace::parse_gpos(u32 offset, u32 length) {
         return false;
     }
 
-    Array<u16> kern_lookup_indices(m_alloc);
+    ArenaTemp tmp_arena = get_scratch(m_alloc);
+    Array<u16> kern_lookup_indices(tmp_arena.allocator());
     for (u16 f = 0u; f < feat_count; ++f) {
         const usize rec_off = feat_base + 2u + as<usize>(f) * 6u;
         u32 tag = 0u;
@@ -2825,8 +2833,10 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
 
     if (num_contours < 0) {
         usize cursor = as<usize>(g_off) + 10u;
-        Array<f32> parent_pts_x(m_alloc);
-        Array<f32> parent_pts_y(m_alloc);
+        ArenaTemp comp_arena = get_scratch(scratch.allocator);
+        Allocator* comp_alloc = comp_arena.allocator();
+        Array<f32> parent_pts_x(comp_alloc);
+        Array<f32> parent_pts_y(comp_alloc);
 
         constexpr u16 kArg1And2AreWords = 0x0001u;
         constexpr u16 kArgsAreXYValues = 0x0002u;
@@ -2910,8 +2920,8 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
         SmallArray<f32, 8> comp_dx;
         SmallArray<f32, 8> comp_dy;
         if (m_has_active_variation && m_gvar_offset != 0u && !comps.empty()) {
-            Array<i32> zero_orig(comps.size(), 0, m_alloc);
-            Array<u16> empty_end_pts(m_alloc);
+            Array<i32> zero_orig(comps.size(), 0, comp_alloc);
+            Array<u16> empty_end_pts(comp_alloc);
             apply_gvar_deltas(glyph_index, zero_orig, zero_orig, empty_end_pts,
                               as<u32>(comps.size()), scratch);
             for (usize i = 0u; i < comps.size(); ++i) {
@@ -2927,8 +2937,8 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
                 ctx = as<f32>(cd.arg1) + ((i < comp_dx.size()) ? comp_dx[i] : 0.0f);
                 cty = as<f32>(cd.arg2) + ((i < comp_dy.size()) ? comp_dy[i] : 0.0f);
             } else {
-                Array<f32> comp_pts_x(m_alloc);
-                Array<f32> comp_pts_y(m_alloc);
+                Array<f32> comp_pts_x(comp_alloc);
+                Array<f32> comp_pts_y(comp_alloc);
                 OutlineBuilder dummy{};
                 (void)extract_ttf_glyph_outline(cd.gid, cd.cm00, cd.cm01, cd.cm10, cd.cm11, 0.0f,
                                                 0.0f, xf, flatness, depth + 1u, dummy, scratch,
@@ -3637,7 +3647,8 @@ void FontFace::compute_glyph_units_bbox(u32 glyph_index, i16& out_y_min, i16& ou
     xf.scale_x = 1.0f;
     xf.hint.enabled = false;
     xf.hint.scale = 1.0f;
-    Array<RasterScratch::Segment> segs(m_alloc);
+    ArenaTemp tmp_arena = get_scratch(m_alloc);
+    Array<RasterScratch::Segment> segs(tmp_arena.allocator());
     OutlineBuilder ob{};
     ob.segments = &segs;
     if (extract_cff_glyph_outline(glyph_index, xf, 2.0f, ob) && !segs.empty()) {
@@ -3707,7 +3718,8 @@ Error FontFace::extract_outline(u32 glyph_index, f32 font_size_px, const RasterO
         return Error{ErrorCode::InvalidArgument};
     }
 
-    RasterScratch local_scratch(m_alloc);
+    ArenaTemp tmp_arena = get_scratch(m_alloc);
+    RasterScratch local_scratch(scratch ? nullptr : tmp_arena.allocator());
     RasterScratch& sc = scratch ? *scratch : local_scratch;
 
     RasterOptions vec_opts = opts;
@@ -3752,7 +3764,8 @@ Error FontFace::rasterize(u32 glyph_index, f32 font_size_px, const RasterOptions
         return Error{ErrorCode::InvalidArgument};
     }
 
-    RasterScratch local_scratch(m_alloc);
+    ArenaTemp tmp_arena = get_scratch(out.pixels.allocator());
+    RasterScratch local_scratch(scratch ? nullptr : tmp_arena.allocator());
     RasterScratch& sc = scratch ? *scratch : local_scratch;
     sc.segments.clear();
 
