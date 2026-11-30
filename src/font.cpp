@@ -1,5 +1,6 @@
 #include "keel/font.h"
 #include "keel/arena.h"
+#include "keel/fs.h"
 #include "keel/math.h"
 #include "keel/algo.h"
 
@@ -1072,6 +1073,7 @@ FontFace::FontFace() noexcept : FontFace(nullptr) {}
 
 FontFace::FontFace(Allocator* alloc) noexcept
     : m_alloc(alloc),
+      m_owned_data(alloc),
       m_gpos_kern_lookups(alloc),
       m_axes(alloc),
       m_user_coords(alloc),
@@ -1084,6 +1086,27 @@ Result<FontFace> FontFace::from_bytes(ByteRef data, u32 face_index, Allocator* a
     FontFace face(alloc);
     KEEL_TRY(face.load(data, face_index, alloc));
     return face;
+}
+
+Result<FontFace> FontFace::from_owned(Array<u8> bytes, u32 face_index, Allocator* alloc) {
+    FontFace face(alloc);
+    KEEL_TRY(face.load_owned(keel::move(bytes), face_index, alloc));
+    return face;
+}
+
+Result<FontFace> FontFace::from_file(StringRef path, u32 face_index, Allocator* alloc) {
+    KEEL_TRY_ASSIGN(Array<u8> bytes, fs_read_file(path, alloc));
+    return from_owned(keel::move(bytes), face_index, alloc);
+}
+
+Error FontFace::load_owned(Array<u8> bytes, u32 face_index, Allocator* alloc) {
+    Error err = load(bytes.as_ref(), face_index, alloc);
+    if (err.is_err()) {
+        return err;
+    }
+    m_owned_data = keel::move(bytes);
+    m_data = m_owned_data.as_ref();
+    return Error::ok();
 }
 
 u32 FontFace::face_count(ByteRef data) noexcept {

@@ -182,11 +182,24 @@ public:
     [[nodiscard]] static Result<FontFace> from_bytes(ByteRef data, u32 face_index = 0u,
                                                      Allocator* alloc = nullptr);
 
+    /// Parses SFNT font tables taking ownership of `bytes` so the caller does not need a wrapper struct.
+    [[nodiscard]] static Result<FontFace> from_owned(Array<u8> bytes, u32 face_index = 0u,
+                                                     Allocator* alloc = nullptr);
+
+    /// Reads a font file from `path` into owned memory and parses the requested `face_index`.
+    [[nodiscard]] static Result<FontFace> from_file(StringRef path, u32 face_index = 0u,
+                                                    Allocator* alloc = nullptr);
+
     /// Parses SFNT font tables from non-owning memory buffer (`face_index` selects a face inside `.ttc`).
     [[nodiscard]] Error load(ByteRef data, u32 face_index = 0u, Allocator* alloc = nullptr);
 
+    /// Parses SFNT font tables taking ownership of `bytes`.
+    [[nodiscard]] Error load_owned(Array<u8> bytes, u32 face_index = 0u, Allocator* alloc = nullptr);
+
     // --- Core Font Metadata & Vertical Metrics ---
     [[nodiscard]] bool is_valid() const noexcept { return m_valid; }
+    [[nodiscard]] bool owns_data() const noexcept { return !m_owned_data.empty(); }
+    [[nodiscard]] ByteRef bytes() const noexcept KEEL_LIFETIMEBOUND { return m_data; }
     [[nodiscard]] bool is_cff() const noexcept { return m_is_cff; }
     [[nodiscard]] u16 units_per_em() const noexcept { return m_units_per_em; }
     [[nodiscard]] u16 num_glyphs() const noexcept { return m_num_glyphs; }
@@ -433,6 +446,7 @@ private:
     void compute_glyph_units_bbox(u32 glyph_index, i16& out_y_min, i16& out_y_max) const;
 
     Allocator* m_alloc{nullptr};
+    Array<u8> m_owned_data;
     ByteRef m_data{};
     bool m_valid{false};
     bool m_is_cff{false};

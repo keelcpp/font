@@ -656,6 +656,37 @@ int main() {
         }
     }
 
+    // 9. K-08: FontFace::from_owned / load_owned lifetime & move safety
+    {
+        FontFace moved_face;
+        {
+            keel::Array<keel::u8> owned_ttf = build_synthetic_ttf(SynthFontSpec{
+                .family = "KeelOwned", .subfamily = "Medium", .weightClass = 500u});
+            auto res = FontFace::from_owned(keel::move(owned_ttf));
+            CHECK(res.is_ok());
+            if (res.is_ok()) {
+                CHECK(res->is_valid());
+                CHECK(res->owns_data());
+                CHECK(!res->bytes().empty());
+                moved_face = keel::move(*res);
+            }
+        }
+        // Source buffer scope has exited; `moved_face` owns its SFNT bytes and rasterizes cleanly!
+        CHECK(moved_face.is_valid());
+        CHECK(moved_face.owns_data());
+        CHECK(moved_face.family_name() == "KeelOwned");
+        CHECK(moved_face.weight_class() == 500u);
+        GlyphBitmap bm{};
+        CHECK(moved_face.rasterize(moved_face.glyph_index('A'), 24.0f, {}, bm).is_ok());
+        CHECK(bm.width > 0u && bm.height > 0u);
+
+        // Switching back to non-owning `load` clears `owns_data()`
+        const keel::Array<keel::u8> borrowed_ttf = build_synthetic_ttf(SynthFontSpec{.family = "Borrowed"});
+        CHECK(moved_face.load(borrowed_ttf).is_ok());
+        CHECK(!moved_face.owns_data());
+        CHECK(moved_face.family_name() == "Borrowed");
+    }
+
     if (g_failures == 0) {
         keel::println("[PASS] All keel::font v1.0 tests passed!");
         return 0;
