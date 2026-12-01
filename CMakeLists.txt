@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.21)
 project(keel_font VERSION 1.1.1 LANGUAGES CXX)
 
 option(KEEL_FONT_NO_EXCEPTIONS_RTTI "Compile keel_font without C++ exceptions and RTTI" OFF)
+option(KEEL_FONT_WARNINGS_AS_ERRORS "Treat compiler warnings as errors in keel_font" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_FONT_BUILD_TESTS "Build keel_font unit tests and header purity checks" ${PROJECT_IS_TOP_LEVEL})
 option(KEEL_FONT_UNITY_BUILD "Enable unity build on keel_font" OFF)
 
@@ -19,7 +20,7 @@ if(NOT TARGET keel::keel)
     FetchContent_Declare(
         keel
         GIT_REPOSITORY https://github.com/keelcpp/keel.git
-        GIT_TAG        1ab4765c8c79f29ee2e705061829ead5deb243df
+        GIT_TAG        befcdeb5e42861791535c3a22948cf14f3b50241
     )
     FetchContent_MakeAvailable(keel)
 endif()
@@ -48,7 +49,6 @@ target_include_directories(keel_font PUBLIC
 )
 
 if(MSVC)
-    target_compile_options(keel_font PRIVATE /W4 /utf-8)
     if(KEEL_FONT_NO_EXCEPTIONS_RTTI)
         string(REGEX REPLACE "/EH[a-z]+" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
         string(REGEX REPLACE "/GR" "" CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS}")
@@ -56,7 +56,6 @@ if(MSVC)
         target_compile_definitions(keel_font PUBLIC _HAS_EXCEPTIONS=0)
     endif()
 else()
-    target_compile_options(keel_font PRIVATE -Wall -Wextra -Wpedantic)
     if(KEEL_FONT_NO_EXCEPTIONS_RTTI)
         target_compile_options(keel_font PUBLIC -fno-exceptions -fno-rtti)
     endif()
@@ -66,17 +65,20 @@ if(KEEL_FONT_BUILD_TESTS)
     enable_testing()
 endif()
 
-if(COMMAND keel_enforce_guidelines)
-    keel_enforce_guidelines(keel_font
-        SCOPE ALL
-        BAN_RAW_INTS ALL
-        BAN_RAW_FLOATS ALL
-        HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
-        STANDALONE_HEADERS ${KEEL_FONT_BUILD_TESTS}
-        TEST_NAME test_guidelines_headers
-        WARNINGS OFF
-    )
-endif()
+keel_enforce_guidelines(keel_font
+    SCOPE ALL
+    BAN_STL ON
+    BAN_RAW_INTS ALL
+    BAN_RAW_FLOATS ALL
+    BAN_ARITHMETIC_STATIC_CAST ALL
+    ALLOW_STDEXCEPT OFF
+    HEADERS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/include"
+    SCAN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/src"
+    STANDALONE_HEADERS ${KEEL_FONT_BUILD_TESTS}
+    TEST_NAME test_guidelines_headers
+    WARNINGS ON
+    WARNINGS_AS_ERRORS ${KEEL_FONT_WARNINGS_AS_ERRORS}
+)
 
 include(CMakePackageConfigHelpers)
 install(TARGETS keel_font EXPORT keel_fontTargets
@@ -109,19 +111,16 @@ install(FILES
 if(KEEL_FONT_BUILD_TESTS)
     add_executable(test_font tests/test_font.cpp)
     target_link_libraries(test_font PRIVATE keel::font)
-    if(MSVC)
-        target_compile_options(test_font PRIVATE /W4 /utf-8)
-    else()
-        target_compile_options(test_font PRIVATE -Wall -Wextra -Wpedantic)
-    endif()
-    if(COMMAND keel_enforce_guidelines)
-        keel_enforce_guidelines(test_font
-            SCOPE ALL
-            BAN_RAW_INTS ALL
-            BAN_RAW_FLOATS ALL
-            WARNINGS OFF
-        )
-    endif()
+    keel_enforce_guidelines(test_font
+        SCOPE ALL
+        BAN_STL ON
+        BAN_RAW_INTS ALL
+        BAN_RAW_FLOATS ALL
+        BAN_ARITHMETIC_STATIC_CAST ALL
+        ALLOW_STDEXCEPT OFF
+        WARNINGS ON
+        WARNINGS_AS_ERRORS ${KEEL_FONT_WARNINGS_AS_ERRORS}
+    )
     add_test(NAME test_font COMMAND test_font)
 
     get_target_property(KEEL_CORE_INC_DIRS keel::keel INTERFACE_INCLUDE_DIRECTORIES)
