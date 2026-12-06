@@ -618,7 +618,7 @@ void FontFace::OutlineBuilder::close_contour() {
 // ==============================================================================
 
 keel::f32 FontFace::HintParams::map_y(keel::f32 fy) const noexcept {
-    if (!enabled || x_height_units <= 0.0f || cap_height_units <= x_height_units) {
+    if (!enabled || cap_height_units <= 0.0f) {
         return fy * scale;
     }
 
@@ -643,6 +643,17 @@ keel::f32 FontFace::HintParams::map_y(keel::f32 fy) const noexcept {
         }
         return (fy + clampU) * scale;
     }
+
+    if (!use_x_height || x_height_units <= 0.0f || cap_height_units <= x_height_units) {
+        if (fy <= cap_height_units) {
+            return fy * (cap_height_px / cap_height_units);
+        }
+        if (fy <= cap_height_units + clampU) {
+            return cap_height_px;
+        }
+        return cap_height_px + (fy - cap_height_units - clampU) * scale;
+    }
+
     if (fy <= x_height_units) {
         return fy * (x_height_px / x_height_units);
     }
@@ -733,6 +744,119 @@ void apply_monotonic_warp(
     }
 }
 
+[[nodiscard]] bool contours_have_x_height_top_extremum(
+    const keel::Array<keel::f32>& ptsX,
+    const keel::Array<keel::f32>& ptsY,
+    const keel::Array<keel::u16>& endPts,
+    keel::f32 xHeightUnits,
+    keel::f32 unitsPerEm
+) noexcept {
+    if (ptsY.empty() || endPts.empty() || xHeightUnits <= 0.0f || unitsPerEm <= 0.0f) {
+        return false;
+    }
+    const keel::u32 numPts = keel::as<keel::u32>(ptsY.size());
+    keel::f32 totalArea2 = 0.0f;
+    keel::u32 startIdx = 0u;
+    for (keel::usize c = 0u; c < endPts.size(); ++c) {
+        const keel::u32 endIdx = endPts[c];
+        if (endIdx >= numPts || endIdx < startIdx) break;
+        const keel::u32 count = endIdx - startIdx + 1u;
+        if (count >= 3u) {
+            for (keel::u32 i = 0u; i < count; ++i) {
+                const keel::u32 a = startIdx + i;
+                const keel::u32 b = startIdx + ((i + 1u) % count);
+                totalArea2 += ptsX[a] * ptsY[b] - ptsX[b] * ptsY[a];
+            }
+        }
+        startIdx = endIdx + 1u;
+    }
+    const keel::f32 outerSign = (keel::abs(totalArea2) > 1.0e-3f)
+        ? ((totalArea2 < 0.0f) ? -1.0f : 1.0f)
+        : 0.0f;
+
+    const keel::f32 tolLo = 0.025f * unitsPerEm;
+    const keel::f32 tolHi = 0.035f * unitsPerEm;
+    const keel::f32 bandLo = xHeightUnits - tolLo;
+    const keel::f32 bandHi = xHeightUnits + tolHi;
+    const keel::f32 minCrossbarW = 0.035f * unitsPerEm;
+
+    startIdx = 0u;
+    for (keel::usize c = 0u; c < endPts.size(); ++c) {
+        const keel::u32 endIdx = endPts[c];
+        if (endIdx >= numPts || endIdx < startIdx) break;
+        const keel::u32 count = endIdx - startIdx + 1u;
+        if (count < 3u) {
+            startIdx = endIdx + 1u;
+            continue;
+        }
+        keel::f32 cArea2 = 0.0f;
+        keel::f32 cMinY = 1.0e9f;
+        keel::f32 cMaxY = -1.0e9f;
+        for (keel::u32 i = 0u; i < count; ++i) {
+            const keel::u32 a = startIdx + i;
+            const keel::u32 b = startIdx + ((i + 1u) % count);
+            cArea2 += ptsX[a] * ptsY[b] - ptsX[b] * ptsY[a];
+            cMinY = keel::min(cMinY, ptsY[a]);
+            cMaxY = keel::max(cMaxY, ptsY[a]);
+        }
+        if (outerSign != 0.0f && cArea2 * outerSign < 0.0f) {
+            startIdx = endIdx + 1u;
+            continue; // Skip inner counter holes ('8', '9', '6', 'B', 'P', 'R', 'A')
+        }
+        if (cMaxY - cMinY <= tolLo) {
+            startIdx = endIdx + 1u;
+            continue;
+        }
+        for (keel::u32 i = 0u; i < count; ++i) {
+            const keel::u32 a = startIdx + i;
+            const keel::f32 py = ptsY[a];
+            if (py < bandLo || py > bandHi) continue;
+
+            // Check top-facing horizontal crossbar edge (e.g. 't', 'f')
+            const keel::u32 nextIdx = startIdx + ((i + 1u) % count);
+            const keel::f32 edgeDx = ptsX[nextIdx] - ptsX[a];
+            if (keel::abs(ptsY[nextIdx] - py) <= 1.0f &&
+                keel::abs(edgeDx) >= minCrossbarW &&
+                (outerSign == 0.0f || edgeDx * (-outerSign) > 0.0f)) {
+                return true;
+            }
+
+            // Check true local Y-maximum along outer contour (e.g. 'a'..'z', 'b','d','h','p','q' bowls)
+            keel::f32 prevDiffY = py;
+            for (keel::u32 step = 1u; step < count; ++step) {
+                const keel::f32 cand = ptsY[startIdx + ((i + count - step) % count)];
+                if (keel::abs(cand - py) > 1.0f) {
+                    prevDiffY = cand;
+                    break;
+                }
+            }
+            keel::f32 nextDiffY = py;
+            for (keel::u32 step = 1u; step < count; ++step) {
+                const keel::f32 cand = ptsY[startIdx + ((i + step) % count)];
+                if (keel::abs(cand - py) > 1.0f) {
+                    nextDiffY = cand;
+                    break;
+                }
+            }
+            if (py > prevDiffY && py > nextDiffY) {
+                return true;
+            }
+        }
+        startIdx = endIdx + 1u;
+    }
+    return false;
+}
+
+[[nodiscard]] constexpr bool bbox_top_uses_x_height(
+    keel::f32 topUnits,
+    keel::f32 xHeightUnits,
+    keel::f32 capHeightUnits,
+    keel::f32 unitsPerEm
+) noexcept {
+    return !(topUnits > xHeightUnits + 0.035f * unitsPerEm &&
+             topUnits <= capHeightUnits + 0.045f * unitsPerEm);
+}
+
 } // namespace
 
 void FontFace::apply_horizontal_stem_snapping(
@@ -747,8 +871,8 @@ void FontFace::apply_horizontal_stem_snapping(
     }
 
     const keel::f32 xMul = keel::max(hint.x_mul, 1.0f);
-    const keel::f32 minHorizLen = 1.05f * xMul;
-    const keel::f32 minOverlap = 0.70f * xMul;
+    const keel::f32 minHorizLen = 0.80f * xMul;
+    const keel::f32 minOverlap = 0.52f * xMul;
 
     struct HEdge {
         keel::f32 y{0.0f};
@@ -815,7 +939,7 @@ void FontFace::apply_horizontal_stem_snapping(
             const keel::f32 overlap = keel::min(edges[i].xMax, edges[j].xMax) - keel::max(edges[i].xMin, edges[j].xMin);
             if (overlap < minOverlap) continue;
             const keel::f32 dist = keel::abs(edges[i].y - edges[j].y);
-            if (dist >= 0.50f && dist < bestDist) {
+            if (dist >= 0.40f && dist < bestDist) {
                 bestDist = dist;
                 bestJ = j;
             }
@@ -862,12 +986,13 @@ void FontFace::apply_horizontal_stem_snapping(
     }
 
     // Pin active blue zones inside glyph bounds so monotonic warp preserves baseline/x-height/cap-height
-    const keel::StaticArray<keel::f32, 4> blueZones = {{
-        -hint.cap_height_px,
-        -hint.x_height_px,
-        0.0f,
-        -hint.descender_px
-    }};
+    keel::SmallArray<keel::f32, 4> blueZones;
+    blueZones.push_back(-hint.cap_height_px);
+    if (hint.use_x_height) {
+        blueZones.push_back(-hint.x_height_px);
+    }
+    blueZones.push_back(0.0f);
+    blueZones.push_back(-hint.descender_px);
     for (keel::usize b = 0u; b < blueZones.size(); ++b) {
         const keel::f32 bz = blueZones[b];
         if (bz >= glyphMinY - 0.25f && bz <= glyphMaxY + 0.25f && anchors.size() < 24u) {
@@ -2507,7 +2632,12 @@ Result<GlyphMetrics> FontFace::glyph_metrics(u32 glyph_index, f32 font_size_px, 
                 !read_i16(as<usize>(g_off) + 6u, x1) || !read_i16(as<usize>(g_off) + 8u, y1)) {
                 return Error{ErrorCode::InvalidData};
             }
-            const Transform2D xf = make_transform(font_size_px, RasterOptions{.hinting = hinting});
+            Transform2D xf = make_transform(font_size_px, RasterOptions{.hinting = hinting});
+            if (xf.hint.enabled) {
+                xf.hint.use_x_height = bbox_top_uses_x_height(
+                    as<f32>(y1), xf.hint.x_height_units, xf.hint.cap_height_units,
+                    as<f32>(m_units_per_em));
+            }
             out.min_x = as<f32>(x0) * scale;
             out.max_x = as<f32>(x1) * scale;
             out.min_y = -xf.transform_y_up(as<f32>(y1));
@@ -2967,6 +3097,13 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
                                         xf.embolden_x, xf.embolden_y, scratch.bold_row_scratch);
         }
 
+        Transform2D eff_xf = xf;
+        if (depth == 0u && eff_xf.hint.enabled && m_units_per_em > 0u) {
+            eff_xf.hint.use_x_height = contours_have_x_height_top_extremum(
+                scratch.pts_x, scratch.pts_y, scratch.end_pts,
+                eff_xf.hint.x_height_units, as<f32>(m_units_per_em));
+        }
+
         for (u32 i = 0u; i < num_pts; ++i) {
             const f32 fx = scratch.pts_x[i];
             const f32 fy = scratch.pts_y[i];
@@ -2974,19 +3111,19 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
                 out_points_x->push_back(fx);
                 out_points_y->push_back(fy);
             }
-            const f32 py_up = xf.transform_y_up(fy);
-            scratch.pts_x[i] = xf.transform_x(fx, py_up);
+            const f32 py_up = eff_xf.transform_y_up(fy);
+            scratch.pts_x[i] = eff_xf.transform_x(fx, py_up);
             scratch.pts_y[i] = -py_up;
         }
 
         if (depth == 0u) {
-            if (xf.hint.snap_stems) {
+            if (eff_xf.hint.snap_stems) {
                 apply_horizontal_stem_snapping(scratch.pts_x, scratch.pts_y, scratch.flags,
-                                               scratch.end_pts, xf.hint);
+                                               scratch.end_pts, eff_xf.hint);
             }
-            if (xf.hint.snap_vertical_stems) {
+            if (eff_xf.hint.snap_vertical_stems) {
                 apply_vertical_stem_snapping(scratch.pts_x, scratch.pts_y, scratch.flags,
-                                             scratch.end_pts, xf.hint);
+                                             scratch.end_pts, eff_xf.hint);
             }
         }
 
@@ -3164,6 +3301,15 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
             }
         }
 
+        Transform2D comp_xf = xf;
+        if (depth == 0u && comp_xf.hint.enabled && !comps.empty() && m_units_per_em > 0u) {
+            i16 by0 = 0, by1 = 0;
+            compute_glyph_units_bbox(comps[0].gid, by0, by1);
+            comp_xf.hint.use_x_height = bbox_top_uses_x_height(
+                as<f32>(by1) * comps[0].cm11, comp_xf.hint.x_height_units,
+                comp_xf.hint.cap_height_units, as<f32>(m_units_per_em));
+        }
+
         for (usize i = 0u; i < comps.size(); ++i) {
             const CompDesc& cd = comps[i];
             f32 ctx = 0.0f, cty = 0.0f;
@@ -3175,7 +3321,7 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
                 Array<f32> comp_pts_y(comp_alloc);
                 OutlineBuilder dummy{};
                 (void)extract_ttf_glyph_outline(cd.gid, cd.cm00, cd.cm01, cd.cm10, cd.cm11, 0.0f,
-                                                0.0f, xf, flatness, depth + 1u, dummy, scratch,
+                                                0.0f, comp_xf, flatness, depth + 1u, dummy, scratch,
                                                 &comp_pts_x, &comp_pts_y);
                 if (cd.arg1 >= 0 && as<usize>(cd.arg1) < parent_pts_x.size() && cd.arg2 >= 0 &&
                     as<usize>(cd.arg2) < comp_pts_x.size()) {
@@ -3191,7 +3337,7 @@ bool FontFace::extract_ttf_glyph_outline(u32 glyph_index, f32 m00, f32 m01, f32 
             const f32 ntx = m00 * ctx + m01 * cty + tx;
             const f32 nty = m10 * ctx + m11 * cty + ty;
 
-            (void)extract_ttf_glyph_outline(cd.gid, nm00, nm01, nm10, nm11, ntx, nty, xf, flatness,
+            (void)extract_ttf_glyph_outline(cd.gid, nm00, nm01, nm10, nm11, ntx, nty, comp_xf, flatness,
                                             depth + 1u, out, scratch, &parent_pts_x,
                                             &parent_pts_y);
         }
@@ -3960,7 +4106,14 @@ Error FontFace::extract_outline(u32 glyph_index, f32 font_size_px, const RasterO
 
     RasterOptions vec_opts = opts;
     vec_opts.subpixel = false; // Vector outlines are always emitted in 1x pixel space
-    const Transform2D xf = make_transform(font_size_px, vec_opts);
+    Transform2D xf = make_transform(font_size_px, vec_opts);
+    if (m_is_cff && xf.hint.enabled && m_units_per_em > 0u) {
+        i16 cy0 = 0, cy1 = 0;
+        compute_glyph_units_bbox(glyph_index, cy0, cy1);
+        xf.hint.use_x_height = bbox_top_uses_x_height(
+            as<f32>(cy1), xf.hint.x_height_units, xf.hint.cap_height_units,
+            as<f32>(m_units_per_em));
+    }
 
     OutlineBuilder ob{};
     ob.sink = &sink;
@@ -4009,7 +4162,14 @@ Error FontFace::rasterize(u32 glyph_index, f32 font_size_px, const RasterOptions
     f32 adv_px = advance_width_px(glyph_index, font_size_px, opts.hinting, opts.synthetic_bold);
 
     const f32 x_mul = opts.subpixel ? 3.0f : 1.0f;
-    const Transform2D xf = make_transform(font_size_px, opts);
+    Transform2D xf = make_transform(font_size_px, opts);
+    if (m_is_cff && xf.hint.enabled && m_units_per_em > 0u) {
+        i16 cy0 = 0, cy1 = 0;
+        compute_glyph_units_bbox(glyph_index, cy0, cy1);
+        xf.hint.use_x_height = bbox_top_uses_x_height(
+            as<f32>(cy1), xf.hint.x_height_units, xf.hint.cap_height_units,
+            as<f32>(m_units_per_em));
+    }
 
     OutlineBuilder ob{};
     ob.segments = &sc.segments;

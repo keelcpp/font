@@ -365,6 +365,7 @@ private:
 
     struct HintParams {
         bool enabled{false};
+        bool use_x_height{true};
         bool snap_stems{false};
         bool snap_vertical_stems{false};
         f32 scale{1.0f};
