@@ -622,37 +622,43 @@ keel::f32 FontFace::HintParams::map_y(keel::f32 fy) const noexcept {
         return fy * scale;
     }
 
-    if (overshoot_clamp_units > 0.0f) {
-        if (fy < 0.0f && fy >= -overshoot_clamp_units) {
+    const keel::f32 clampU = keel::max(0.0f, overshoot_clamp_units);
+    if (fy < 0.0f) {
+        if (descender_units < 0.0f) {
+            const keel::f32 baseClamp = keel::min(clampU, -0.25f * descender_units);
+            if (fy >= -baseClamp) {
+                return 0.0f;
+            }
+            if (fy >= descender_units) {
+                const keel::f32 denom = descender_units + baseClamp;
+                return (denom < -1.0e-5f) ? ((fy + baseClamp) * (descender_px / denom)) : 0.0f;
+            }
+            if (fy >= descender_units - clampU) {
+                return descender_px;
+            }
+            return descender_px + (fy - descender_units + clampU) * scale;
+        }
+        if (fy >= -clampU) {
             return 0.0f;
         }
-        if (fy > x_height_units && fy <= x_height_units + overshoot_clamp_units) {
-            return x_height_px;
-        }
-        if (fy > cap_height_units && fy <= cap_height_units + overshoot_clamp_units) {
-            return cap_height_px;
-        }
-        if (descender_units < 0.0f && fy < descender_units && fy >= descender_units - overshoot_clamp_units) {
-            return descender_px;
-        }
-    }
-
-    if (fy < 0.0f) {
-        if (descender_units < 0.0f && fy >= descender_units) {
-            return fy * (descender_px / descender_units);
-        }
-        if (descender_units < 0.0f) {
-            return descender_px + (fy - descender_units) * scale;
-        }
-        return fy * scale;
+        return (fy + clampU) * scale;
     }
     if (fy <= x_height_units) {
         return fy * (x_height_px / x_height_units);
     }
-    if (fy <= cap_height_units) {
-        return x_height_px + (fy - x_height_units) * ((cap_height_px - x_height_px) / (cap_height_units - x_height_units));
+    const keel::f32 upperSpanU = cap_height_units - x_height_units;
+    const keel::f32 xhClamp = keel::min(clampU, 0.25f * upperSpanU);
+    if (fy <= x_height_units + xhClamp) {
+        return x_height_px;
     }
-    return cap_height_px + (fy - cap_height_units) * scale;
+    if (fy <= cap_height_units) {
+        const keel::f32 denom = keel::max(1.0e-5f, upperSpanU - xhClamp);
+        return x_height_px + (fy - x_height_units - xhClamp) * ((cap_height_px - x_height_px) / denom);
+    }
+    if (fy <= cap_height_units + clampU) {
+        return cap_height_px;
+    }
+    return cap_height_px + (fy - cap_height_units - clampU) * scale;
 }
 
 namespace {
@@ -809,7 +815,7 @@ void FontFace::apply_horizontal_stem_snapping(
             const keel::f32 overlap = keel::min(edges[i].xMax, edges[j].xMax) - keel::max(edges[i].xMin, edges[j].xMin);
             if (overlap < minOverlap) continue;
             const keel::f32 dist = keel::abs(edges[i].y - edges[j].y);
-            if (dist >= 0.72f && dist < bestDist) {
+            if (dist >= 0.50f && dist < bestDist) {
                 bestDist = dist;
                 bestJ = j;
             }
@@ -3925,11 +3931,13 @@ FontFace::Transform2D FontFace::make_transform(f32 font_size_px,
         xf.hint.descender_units = as<f32>(m_descender_blue);
         xf.hint.x_height_units = as<f32>(m_x_height) + bold_top_boost;
         xf.hint.cap_height_units = as<f32>(m_cap_height) + bold_top_boost;
+        const f32 xh_raw = xf.hint.x_height_units * scale;
+        const f32 ch_raw = xf.hint.cap_height_units * scale;
+        const f32 min_upper_px = max(1.0f, round(ch_raw - xh_raw));
         xf.hint.descender_px =
             (m_descender_blue < 0) ? -max(1.0f, round(-xf.hint.descender_units * scale)) : 0.0f;
-        xf.hint.x_height_px = max(1.0f, round(xf.hint.x_height_units * scale));
-        xf.hint.cap_height_px =
-            max(xf.hint.x_height_px + 1.0f, round(xf.hint.cap_height_units * scale));
+        xf.hint.x_height_px = max(1.0f, round(xh_raw));
+        xf.hint.cap_height_px = max(xf.hint.x_height_px + min_upper_px, round(ch_raw));
         xf.hint.overshoot_clamp_units = 0.0f;
     }
     return xf;
